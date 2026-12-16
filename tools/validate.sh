@@ -261,6 +261,8 @@ for name in names:
 for f in sorted(glob.glob(f"{out}/oci-*.yaml")):
     name = os.path.basename(f)[4:-5]
     if not name.startswith("svc-"): rendered[name] = docs_of(f)
+# Rendered by step 3 from platform/charts/shp-data (GOP-11).
+rendered["data"] = docs_of(f"{out}/data-oci.yaml")
 
 def millis(value):
     text = str(value or "0")
@@ -296,7 +298,7 @@ if os.path.exists("envs/oci/keycloak.yaml"):
     total["keycloak"] = millis(docs_of("envs/oci/keycloak.yaml")[0]["resources"]["requests"]["cpu"])
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
-print(f"  cpu request total: {sum(total.values())}m (limit 3500m; data stores are not in the repository yet)")
+print(f"  cpu request total: {sum(total.values())}m (limit 3500m; the broker is not in the repository yet)")
 if sum(total.values()) > 3500: bad.append("CPU requests exceed 3.5 cores")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)
