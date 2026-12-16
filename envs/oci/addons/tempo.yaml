@@ -3,9 +3,8 @@
 tempo:
   retention: 72h
   reportingEnabled: false
-  # OTLP from the collector only.
+  # The collector sends OTLP. The chart's Jaeger receivers stay (its templates fail without them) and are unused.
   receivers:
-    jaeger: null
     otlp:
       protocols:
         grpc: { endpoint: "0.0.0.0:4317" }

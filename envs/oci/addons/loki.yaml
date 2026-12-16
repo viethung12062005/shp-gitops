@@ -26,6 +26,9 @@ loki:
     retention_enabled: true
     delete_request_store: filesystem
   analytics: { reporting_enabled: false }
+write: { replicas: 0 }
+read: { replicas: 0 }
+backend: { replicas: 0 }
 singleBinary:
   replicas: 1
   resources:
