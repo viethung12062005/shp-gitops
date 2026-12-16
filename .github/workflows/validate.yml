@@ -35,7 +35,7 @@ jobs:
           path: app
           fetch-depth: 1
           ssh-key: ${{ env.APP_DEPLOY_KEY }}
-      - name: Install helm 3.18.6 + kubeconform 0.7.0 (checksum verified)
+      - name: Install helm 3.18.6 + kubeconform 0.7.0 + promtool 3.17.0 + amtool 0.35.1 (checksum verified)
         run: |
           set -euo pipefail
           mkdir -p "$HOME/bin" && cd "$(mktemp -d)"
@@ -46,6 +46,12 @@ jobs:
           curl -sSLO https://github.com/yannh/kubeconform/releases/download/v0.7.0/CHECKSUMS
           grep kubeconform-linux-amd64.tar.gz CHECKSUMS | sha256sum -c -
           tar xzf kubeconform-linux-amd64.tar.gz kubeconform && mv kubeconform "$HOME/bin/"
+          curl -sSLO https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+          echo "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  prometheus-3.17.0.linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf prometheus-3.17.0.linux-amd64.tar.gz && mv prometheus-3.17.0.linux-amd64/promtool "$HOME/bin/"
+          curl -sSLO https://github.com/prometheus/alertmanager/releases/download/v0.35.1/alertmanager-0.35.1.linux-amd64.tar.gz
+          echo "626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069  alertmanager-0.35.1.linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf alertmanager-0.35.1.linux-amd64.tar.gz && mv alertmanager-0.35.1.linux-amd64/amtool "$HOME/bin/"
           echo "$HOME/bin" >> "$GITHUB_PATH"
       - name: Validate
         env:
@@ -53,3 +59,7 @@ jobs:
           # Empty when the application-repo checkout was skipped: validate.sh then reports that the drift check did not run.
           APP_DIR: ${{ env.APP_DEPLOY_KEY != '' && 'app' || '' }}
         run: tools/validate.sh
+      - name: Check alert rules, rule tests and Alertmanager routing
+        env:
+          APP_DIR: ${{ env.APP_DEPLOY_KEY != '' && 'app' || '' }}
+        run: tools/check-alerts.sh

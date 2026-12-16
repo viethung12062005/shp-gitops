@@ -24,23 +24,24 @@ grafana:
 
 alertmanager:
   enabled: true
-  # Routing (MLO-05). The chart default (everything to the `null` receiver) is kept for every alert except the
-  # ones labelled `team: ml` by platform/observability/rules/mlops-alerts.yaml, which go to `ml-owner`.
-  # `ml-owner` is a PLACEHOLDER: it has no integration yet, so those alerts are grouped and visible in the
-  # Alertmanager UI/API but notify nobody. No webhook URL or secret is stored in this repository.
-  # To turn it on (ENV-01, per environment):
-  #   1. Store the channel's webhook URL in Key Vault as a secret (for example `ml-alert-webhook-url`).
-  #   2. Sync it to a Secret `alertmanager-ml-webhook` in namespace `monitoring` (Key Vault CSI driver with
-  #      Workload Identity, a SecretProviderClass with secretObjects), key `url`.
-  #   3. In envs/<env>/addons/kube-prometheus-stack.yaml set
-  #        alertmanager.alertmanagerSpec.secrets: [alertmanager-ml-webhook]
-  #      and add to the `ml-owner` receiver below
-  #        webhook_configs: [{ url_file: /etc/alertmanager/secrets/alertmanager-ml-webhook/url, send_resolved: true }]
-  #      (a Slack/Teams/e-mail receiver works the same way: use its `*_file` field). Do both in one PR: the
-  #      Alertmanager pod does not start if `secrets` names a Secret that does not exist.
+  # Routing (MLO-05, OBS-05; docs/04-devops/oci-observability.md section 8 in the application repository).
+  # Every `team` label used by platform/observability/rules/ has a route here (tools/check-alerts.sh enforces it):
+  # critical alerts repeat every hour, warnings are grouped and repeat every 12 h (`ml`: 24 h, daily gauges), and
+  # Watchdog is mailed once a week to prove that the path works. Chart default alerts carry no `team` label and go
+  # to `null`.
+  # Delivery is e-mail through the in-cluster SMTP relay to OCI Email Delivery (GOP-12). No address or secret is
+  # stored here: the recipients are aliases that the relay maps to the real mailbox, and the relay password and CA
+  # come from the Secret `alertmanager-smtp` (namespace `monitoring`, keys `password` and `ca.crt`), filled from
+  # Vault. The mount is optional, so Alertmanager starts without the Secret or the relay; until both exist every
+  # notification fails (alertmanager_notifications_failed_total) and nobody is told.
   config:
     global:
       resolve_timeout: 5m
+      smtp_smarthost: smtp-relay.shp-deps.svc.cluster.local:587
+      smtp_from: alertmanager@shp.internal
+      smtp_auth_username: alertmanager
+      smtp_auth_password_file: /etc/alertmanager/smtp/password
+      smtp_require_tls: true
     inhibit_rules:
       - source_matchers:
           - 'severity = critical'
@@ -71,22 +72,54 @@ alertmanager:
       repeat_interval: 12h
       receiver: 'null'
       routes:
-        - receiver: 'null'
+        - receiver: platform-owner
           matchers:
             - alertname = "Watchdog"
+          group_by: ['alertname']
+          repeat_interval: 168h
+        - receiver: platform-owner
+          matchers:
+            - team = "platform"
+          repeat_interval: 12h
+          routes:
+            - matchers:
+                - severity = "critical"
+              repeat_interval: 1h
         # The model signals are daily gauges: group by alertname only and repeat once a day.
         - receiver: ml-owner
           matchers:
             - team = "ml"
           group_by: ['alertname']
           repeat_interval: 24h
+          routes:
+            - matchers:
+                - severity = "critical"
+              repeat_interval: 1h
     receivers:
       - name: 'null'
+      - name: platform-owner
+        email_configs:
+          - to: platform-owner@shp.internal
+            send_resolved: true
+            tls_config: { ca_file: /etc/alertmanager/smtp/ca.crt }
       - name: ml-owner
+        email_configs:
+          - to: ml-owner@shp.internal
+            send_resolved: true
+            tls_config: { ca_file: /etc/alertmanager/smtp/ca.crt }
     templates:
       - '/etc/alertmanager/config/*.tmpl'
   alertmanagerSpec:
     replicas: 1
+    volumes:
+      - name: smtp
+        secret:
+          secretName: alertmanager-smtp
+          optional: true
+    volumeMounts:
+      - name: smtp
+        mountPath: /etc/alertmanager/smtp
+        readOnly: true
     resources:
       requests: { cpu: 25m, memory: 64Mi }
       limits: { memory: 128Mi }
