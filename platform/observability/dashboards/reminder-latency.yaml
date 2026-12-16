@@ -1,0 +1,206 @@
+# Appointment reminder send latency (NTF-13, NFR-P8): on-time ratio, p50/p95/p99, late and failed reminders.
+# Metric names come from the notification service (smart-hospital-platform). Import this JSON into Azure Managed Grafana
+# (IAC-06) or let a Grafana with the dashboard sidecar pick up the ConfigMap label `grafana_dashboard: "1"`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shp-reminder-latency-dashboard
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: smart-hospital-platform
+    grafana_dashboard: "1"
+data:
+  reminder-latency.json: |-
+    {
+      "title": "SHP - Reminder send latency (NFR-P8)",
+      "uid": "shp-reminder-latency",
+      "tags": [
+        "shp",
+        "notification",
+        "nfr-p8"
+      ],
+      "schemaVersion": 39,
+      "editable": true,
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
+      "refresh": "1m",
+      "templating": {
+        "list": [
+          {
+            "name": "DS_PROMETHEUS",
+            "type": "datasource",
+            "query": "prometheus"
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Reminders sent within 5 minutes (24h)",
+          "description": "NFR-P8: at least 99% of appointment reminders (t-24h, t-6h-risk, t-2h) sent within 5 minutes. Terminal failures count as misses. No data means no reminder was processed.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "(sum(increase(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", le=~\"300(\\\\.0)?\"}[24h])) or vector(0))\n/\n((sum(increase(shp_notification_send_latency_seconds_count{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[24h])) or vector(0)) + (sum(increase(shp_notification_send_failed_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[24h])) or vector(0)))",
+              "legendFormat": "on time",
+              "refId": "A",
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "decimals": 2,
+              "min": 0,
+              "max": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.99
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "Send latency from scheduled time",
+          "description": "p50, p95 and p99 of the time from the scheduled send time to the accepted send. Failed sends are not in this histogram.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 18,
+            "x": 6,
+            "y": 0
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[5m])))",
+              "legendFormat": "p50",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[5m])))",
+              "legendFormat": "p95",
+              "refId": "B",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[5m])))",
+              "legendFormat": "p99",
+              "refId": "C",
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "thresholdsStyle": {
+                  "mode": "line"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "transparent",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 300
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 3,
+          "type": "timeseries",
+          "title": "Late and failed reminders by channel (1h)",
+          "description": "Sent later than 5 minutes, and dead-lettered reminders.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "sum by (channel) (increase(shp_notification_send_latency_seconds_count{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[1h])) - sum by (channel) (increase(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", le=~\"300(\\\\.0)?\"}[1h]))",
+              "legendFormat": "late {{channel}}",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "expr": "sum by (channel) (increase(shp_notification_send_failed_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[1h]))",
+              "legendFormat": "failed {{channel}}",
+              "refId": "B",
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          }
+        }
+      ]
+    }
