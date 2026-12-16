@@ -1,0 +1,7 @@
+apiVersion: v2
+name: shp-data
+description: In-cluster PostgreSQL (one StatefulSet per database, ADR-0022) and a single-member MongoDB replica set for the OCI k3d VM (GOP-11).
+type: application
+version: 0.1.0
+# The PostgreSQL and MongoDB versions are the image tags + digests in values.yaml, not appVersion.
+appVersion: "17.5"

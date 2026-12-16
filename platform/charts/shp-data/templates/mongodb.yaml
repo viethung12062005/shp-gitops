@@ -1,0 +1,192 @@
+{{- if .Values.mongodb.enabled }}
+{{- $m := .Values.mongodb }}
+{{- $full := "mongodb" }}
+{{- $headless := "mongodb-headless" }}
+{{- $member := printf "%s-0.%s.%s.svc.cluster.local:27017" $full $headless .Values.namespace }}
+# Single-member MongoDB replica set (the services need transactions/change streams). Authentication is on: a root user created
+# on the first start and a keyfile for the replica set. ClusterIP only, no NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "shp-data.selector" $full | nindent 4 }}
+  ports:
+    - { name: mongodb, port: 27017, targetPort: mongodb, protocol: TCP }
+---
+# Stable member name for the replica set configuration. Not-ready addresses are published so the member resolves itself
+# while it initialises.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $headless }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "shp-data.selector" $full | nindent 4 }}
+  ports:
+    - { name: mongodb, port: 27017, targetPort: mongodb, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  serviceName: {{ $headless }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "shp-data.podSecurityContext" . | nindent 8 }}
+      initContainers:
+        # mongod refuses a keyfile that group or others can read; a Secret volume is group readable under fsGroup,
+        # so copy it to a private volume and restrict it.
+        - name: keyfile
+          image: {{ $m.image.repository }}:{{ $m.image.tag }}@{{ required "mongodb.image.digest is required (sha256:...)" $m.image.digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          command: [sh, -c, "cp /secret/keyfile /keyfile/keyfile && chmod 0400 /keyfile/keyfile"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - { name: secret, mountPath: /secret, readOnly: true }
+            - { name: keyfile, mountPath: /keyfile }
+      containers:
+        - name: mongodb
+          image: {{ $m.image.repository }}:{{ $m.image.tag }}@{{ $m.image.digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          args:
+            - --replSet={{ $m.replicaSet }}
+            - --keyFile=/keyfile/keyfile
+            - --bind_ip_all
+            - --wiredTigerCacheSizeGB={{ $m.wiredTigerCacheSizeGB }}
+          ports:
+            - { name: mongodb, containerPort: 27017, protocol: TCP }
+          env:
+            - { name: MONGO_INITDB_ROOT_USERNAME, value: {{ $m.rootUsername | quote }} }
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $full }}, key: root-password } }
+          readinessProbe:
+            exec: { command: [mongosh, --quiet, --host, 127.0.0.1, --eval, "db.adminCommand({ping: 1}).ok ? quit(0) : quit(1)"] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [mongosh, --quiet, --host, 127.0.0.1, --eval, "db.adminCommand({ping: 1}).ok ? quit(0) : quit(1)"] }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data/db }
+            - { name: keyfile, mountPath: /keyfile, readOnly: true }
+        # Initialises the replica set and checks it again every 30 s. rs.status() answers NotYetInitialized only on the
+        # first run, so a restart or a second pass never calls rs.initiate() on an initialised set. While the root user does
+        # not exist yet (first start) or mongod has not restarted with --replSet, the call fails and the loop tries again.
+        - name: replset-init
+          image: {{ $m.image.repository }}:{{ $m.image.tag }}@{{ $m.image.digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                mongosh --quiet --host 127.0.0.1 --port 27017 --username "$MONGO_ROOT_USERNAME" --password "$MONGO_ROOT_PASSWORD" \
+                  --authenticationDatabase admin --eval '
+                    try { rs.status(); }
+                    catch (e) {
+                      if (e.codeName !== "NotYetInitialized") { throw e; }
+                      rs.initiate({ _id: "{{ $m.replicaSet }}", members: [{ _id: 0, host: "{{ $member }}" }] });
+                    }' || echo "replica set not ready yet"
+                sleep 30
+              done
+          env:
+            - { name: MONGO_ROOT_USERNAME, value: {{ $m.rootUsername | quote }} }
+            - name: MONGO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $full }}, key: root-password } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 128Mi }
+      volumes:
+        - name: secret
+          secret:
+            secretName: {{ $full }}
+            items:
+              - { key: keyfile, path: keyfile }
+        - name: keyfile
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $m.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $m.storage.size }}
+---
+# Root password and keyfile from OCI Vault (ADR-0025); only the names of the Vault secrets are in git.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.externalSecret.refreshInterval }}
+  secretStoreRef:
+    kind: {{ .Values.externalSecret.storeRef.kind }}
+    name: {{ .Values.externalSecret.storeRef.name }}
+  target:
+    name: {{ $full }}
+    creationPolicy: Owner
+  data:
+    - secretKey: root-password
+      remoteRef: { key: {{ $m.rootPasswordSecret }} }
+    - secretKey: keyfile
+      remoteRef: { key: {{ $m.keyfileSecret }} }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "shp-data.clientsFrom" (dict "clients" $m.clients "port" 27017) | nindent 4 }}
+    # The member talks to itself through its own name when it initialises the replica set.
+    - from:
+        - podSelector:
+            matchLabels: {{- include "shp-data.selector" $full | nindent 14 }}
+      ports: [ { port: 27017, protocol: TCP } ]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - podSelector:
+            matchLabels: {{- include "shp-data.selector" $full | nindent 14 }}
+      ports: [ { port: 27017, protocol: TCP } ]
+{{- end }}

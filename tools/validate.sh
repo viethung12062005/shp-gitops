@@ -34,6 +34,12 @@ KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set ho
 KC_DIGEST="image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000"
 helm template "${KC_OCI[@]}" --set "$KC_DIGEST" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
 if helm template "${KC_OCI[@]}" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
+# In-cluster databases on OCI (GOP-11): dummy digests for what envs/oci/data.yaml leaves empty; checked again in step 3g.
+DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
+ZERO_DIGEST="sha256:$(printf '0%.0s' {1..64})"
+helm template "${DATA_OCI[@]}" --set postgresql.image.digest="$ZERO_DIGEST" --set mongodb.image.digest="$ZERO_DIGEST" > "$OUT/data-oci.yaml" \
+  || { echo "  render failed: data oci"; fail=1; }
+if helm template "${DATA_OCI[@]}" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
 for env in uat prod; do
   helm template shp-baseline platform/charts/shp-baseline -f "envs/$env/platform.yaml" \
     --set acrLoginServer=acrshpci.azurecr.io --set gateway.hostname=api.$env.example.org --set gateway.acmeEmail=ci@example.org \
@@ -322,6 +328,72 @@ checks = {
 }
 bad = [name for name, ok in checks.items() if not ok]
 print("  " + ("FAILED: " + ", ".join(bad) if bad else "ok"))
+sys.exit(1 if bad else 0)
+PY
+
+echo "== 3g. In-cluster PostgreSQL and MongoDB on OCI (GOP-11, ADR-0022)"
+python3 -I - "$OUT/data-oci.yaml" "$OUT/keycloak-oci.yaml" <<'PY' || fail=1
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kc = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+def of(kind): return [d for d in docs if d["kind"] == kind]
+def one(kind, name): return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)
+bad = []
+sets = {d["metadata"]["name"]: d for d in of("StatefulSet")}
+if sorted(sets) != ["mongodb", "postgresql-keycloak", "postgresql-scheduling"]:
+    bad.append(f"StatefulSets are {sorted(sets)}")
+for name, s in sets.items():
+    pod = s["spec"]["template"]["spec"]
+    ctrs = pod["containers"] + pod.get("initContainers", [])
+    if not s["spec"].get("volumeClaimTemplates"): bad.append(f"{name}: no PVC")
+    if s["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/name"] != name: bad.append(f"{name}: pod label differs from the name")
+    if not pod["securityContext"].get("runAsNonRoot"): bad.append(f"{name}: may run as root")
+    for c in ctrs:
+        if "@sha256:" not in c["image"]: bad.append(f"{name}/{c['name']}: image not pinned by digest")
+        if c["securityContext"].get("allowPrivilegeEscalation") is not False: bad.append(f"{name}/{c['name']}: privilege escalation allowed")
+        if any(p.get("hostPort") for p in c.get("ports", [])): bad.append(f"{name}/{c['name']}: host port")
+for svc in of("Service"):
+    if svc["spec"].get("type", "ClusterIP") != "ClusterIP" or any("nodePort" in p for p in svc["spec"]["ports"]):
+        bad.append(f"Service {svc['metadata']['name']} is not ClusterIP-only")
+if of("Secret"): bad.append("a Secret is rendered (values must come from ExternalSecret)")
+secrets = {d["metadata"]["name"]: d["spec"] for d in of("ExternalSecret")}
+if sorted(secrets) != ["mongodb", "postgresql-keycloak", "postgresql-scheduling"]: bad.append(f"ExternalSecrets are {sorted(secrets)}")
+for name, spec in secrets.items():
+    if (spec["secretStoreRef"]["kind"], spec["secretStoreRef"]["name"]) != ("ClusterSecretStore", "oci-vault"): bad.append(f"{name}: not the oci-vault store")
+remote = {n: sorted(d["remoteRef"]["key"] for d in s["data"]) for n, s in secrets.items()}
+if remote.get("postgresql-keycloak") != ["keycloak-db-password"]: bad.append("keycloak database password is not the Vault secret Keycloak uses")
+if remote.get("postgresql-scheduling") == remote.get("postgresql-keycloak"): bad.append("scheduling and Keycloak databases share a password")
+# Authentication on every database
+for name in ("postgresql-keycloak", "postgresql-scheduling"):
+    env = {e["name"]: e for e in sets[name]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    if "secretKeyRef" not in env["POSTGRES_PASSWORD"].get("valueFrom", {}): bad.append(f"{name}: password is not from a Secret")
+mongo = sets["mongodb"]["spec"]["template"]["spec"]
+args = mongo["containers"][0]["args"]
+if not any(a.startswith("--keyFile=") for a in args): bad.append("mongodb: no keyfile (authentication)")
+if "--replSet=rs0" not in args: bad.append("mongodb: not a replica set")
+if "MONGO_INITDB_ROOT_PASSWORD" not in [e["name"] for e in mongo["containers"][0]["env"]]: bad.append("mongodb: no root user")
+init = next((c for c in mongo["containers"] if c["name"] == "replset-init"), None)
+script = init["command"][-1] if init else ""
+if "NotYetInitialized" not in script or "rs.initiate" not in script: bad.append("mongodb: replica set initialisation is not guarded by rs.status()")
+if script.count('members: [{ _id: 0') != 1: bad.append("mongodb: replica set is not a single member")
+# Isolation: deny by default, each database admits only its own clients
+policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
+if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):
+    bad.append("default-deny is not a deny-all policy")
+def sources(policy, port):
+    return [(f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] if "namespaceSelector" in f else "same-pods")
+            for r in policy["ingress"] if [p["port"] for p in r["ports"]] == [port] for f in r["from"]]
+if sources(policies["postgresql-keycloak"], 5432) != ["shp-iam"]: bad.append("Keycloak database does not admit exactly shp-iam on 5432")
+if sources(policies["postgresql-scheduling"], 5432) != ["shp-apps"]: bad.append("scheduling database does not admit exactly shp-apps on 5432")
+if "shp-iam" in sources(policies["postgresql-scheduling"], 5432) or "shp-iam" in sources(policies["mongodb"], 27017): bad.append("shp-iam reaches a database that is not its own")
+# The pod labels and host that Keycloak (envs/oci/keycloak.yaml) points at must exist
+kc_policy = next(d for d in kc if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "keycloak")["spec"]["egress"]
+wanted = next(r["to"][0]["podSelector"]["matchLabels"] for r in kc_policy if [p["port"] for p in r["ports"]] == [5432])
+labels = sets["postgresql-keycloak"]["spec"]["template"]["metadata"]["labels"]
+if any(labels.get(k) != v for k, v in wanted.items()): bad.append(f"pod labels {labels} do not match Keycloak's database selector {wanted}")
+# envs/oci/keycloak.yaml database.host is postgresql-keycloak.data.svc.cluster.local: Service postgresql-keycloak in data on 5432
+if ("postgresql-keycloak", 5432) not in {(d["metadata"]["name"], p["port"]) for d in of("Service") for p in d["spec"]["ports"]}: bad.append("no Service postgresql-keycloak on 5432")
+print("  " + ("\n  ".join(bad) if bad else "ok: 3 StatefulSets with PVCs, ClusterIP only, passwords from ExternalSecret, MongoDB replica set with keyfile and guarded init, databases isolated"))
 sys.exit(1 if bad else 0)
 PY
 

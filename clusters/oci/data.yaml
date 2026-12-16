@@ -1,0 +1,39 @@
+# In-cluster databases of the OCI k3d VM (GOP-11, ADR-0022): namespace data, PostgreSQL for Keycloak and for scheduling (one
+# StatefulSet each) and a single-member MongoDB replica set. Needs External Secrets Operator and the ClusterSecretStore
+# oci-vault (GOP-16). Synced before Keycloak (wave -1), which waits for the database.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: data
+  namespace: argocd
+spec:
+  description: In-cluster databases of the OCI cluster (SA)
+  sourceRepos:
+    - https://github.com/viethung12062005/shp-gitops.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: data }
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: data
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-data
+    helm:
+      valueFiles: [../../../envs/oci/data.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 10, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }   # wait for the ExternalSecret CRDs
