@@ -1,0 +1,59 @@
+# Argo CD permissions of the OCI cluster: platform add-ons and application services get separate projects; services may
+# only deploy into namespace shp-apps.
+# Sync waves of the root app-of-apps (GOP-17). Every AppProject (-5) exists before any Application that names it.
+#   -3 add-ons and CRDs   -2 baseline, telemetry stores, data stores (GOP-11, GOP-12)   -1 Keycloak, dashboards
+#    0 services
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  description: Platform add-ons of the OCI cluster (SA)
+  sourceRepos:
+    - https://github.com/viethung12062005/shp-gitops.git
+    - https://charts.jetstack.io
+    - https://kyverno.github.io/kyverno
+    - https://argoproj.github.io/argo-helm
+    - https://kedacore.github.io/charts
+    - docker.io/envoyproxy
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: "*" }
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: shp-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  description: The application services of the OCI cluster
+  sourceRepos:
+    - https://github.com/viethung12062005/shp-gitops.git
+    - https://github.com/viethung12062005/shp-platform-templates.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: shp-apps }
+  clusterResourceWhitelist: []          # services may not create cluster-scoped resources
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+---
+# Declares the public OCI registry of Envoy Gateway (no credential involved).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: repo-envoyproxy-oci
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+  labels: { argocd.argoproj.io/secret-type: repository }
+stringData:
+  name: envoyproxy
+  type: helm
+  url: docker.io/envoyproxy
+  enableOCI: "true"

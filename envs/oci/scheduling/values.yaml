@@ -1,0 +1,9 @@
+# scheduling on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+image:
+  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  digest: ""
+env:
+  OTEL_SERVICE_NAME: scheduling
+resources:
+  requests: { cpu: 150m, memory: 512Mi }
+  limits: { memory: 640Mi }

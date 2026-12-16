@@ -1,0 +1,50 @@
+# Argo CD on the single OCI k3d VM (GOP-17). Chart argo/argo-cd 10.11.5. See README, "Argo CD on the OCI VM".
+# Sizes: application repo docs/04-devops/oci-k3d-runtime.md section 5 (all of Argo CD: 150m, 768Mi, limit 896Mi;
+# estimated, not measured).
+global:
+  domain: ""                  # the UI is not exposed to the Internet; reach it with kubectl port-forward
+configs:
+  params:
+    server.insecure: false
+  cm:
+    # Local admin account: the generated password is in Secret argocd-initial-admin-secret. Change it after the first
+    # sign-in and delete that Secret. Keycloak sign-in can replace it once Keycloak runs.
+    admin.enabled: true
+    timeout.reconciliation: 180s
+    # Argo CD does not assess the health of an Application by default; without this the sync waves of the app-of-apps
+    # order only the creation of the child Applications, not their readiness.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+  rbac:
+    policy.default: role:readonly
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 128Mi } }
+controller:
+  replicas: 1
+  resources: { requests: { cpu: 60m, memory: 384Mi }, limits: { memory: 448Mi } }
+repoServer:
+  replicas: 1
+  resources: { requests: { cpu: 40m, memory: 192Mi }, limits: { memory: 224Mi } }
+applicationSet:
+  replicas: 1
+  resources: { requests: { cpu: 15m, memory: 64Mi }, limits: { memory: 64Mi } }
+redis:
+  resources: { requests: { cpu: 15m, memory: 32Mi }, limits: { memory: 32Mi } }
+dex:
+  enabled: false
+notifications:
+  enabled: false

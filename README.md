@@ -56,17 +56,37 @@ Check with `tools/validate.sh --strict` (it fails while a field is empty). Secre
 Application Insights connection string, are created by ENV-01 directly inside the cluster from Key Vault. **Never commit a secret to this repo.**
 
 ## Keycloak on OCI (IAM-01)
-`clusters/oci/keycloak.yaml` (AppProject and Application `keycloak`) renders the same chart with `envs/oci/keycloak.yaml`: one replica, `start --optimized`, database `postgresql-keycloak` in namespace `data`, an `ExternalSecret` from OCI Vault. Nothing syncs it until the OCI root Application exists (GOP-17). Before the first sync:
+`clusters/oci/keycloak.yaml` (AppProject and Application `keycloak`) renders the same chart with `envs/oci/keycloak.yaml`: one replica, `start --optimized`, database `postgresql-keycloak` in namespace `data`, an `ExternalSecret` from OCI Vault. The root Application `bootstrap/root-oci.yaml` syncs it (GOP-17). Before the first sync:
 - Fill in `hostname`, `image.digest` (published optimized image, CIT-14), `smtp.host`, `smtp.from` and `smtp.user`; the chart refuses to render while one is empty.
 - OCI Vault holds `keycloak-db-password`, `keycloak-admin-password` and `keycloak-smtp-password`; the `ClusterSecretStore` `oci-vault` exists (GOP-16).
 - The database pods carry `app.kubernetes.io/name: postgresql-keycloak` and their NetworkPolicy admits `shp-iam` on 5432 (GOP-11).
 - Not verified on a cluster: the discovery and JWKS fetch from the Kubernetes API server, ExternalSecret sync, the database path and mail. Behind the k3d load balancer all clients may share one source address, so measure the `/idp` rate limit before real use.
 
 ## In-cluster databases on OCI (GOP-11)
-`clusters/oci/data.yaml` (AppProject and Application `data`, sync wave -2) renders `platform/charts/shp-data` with `envs/oci/data.yaml` into namespace `data` (PSA restricted, default-deny NetworkPolicy): `postgresql-keycloak` and `postgresql-scheduling` (one StatefulSet, PVC, Service and Secret each, so the two databases share no server, credential or network path, ADR-0022) and `mongodb` (single-member replica set `rs0`, root user and keyfile authentication; the `replset-init` sidecar runs `rs.initiate()` only while `rs.status()` reports `NotYetInitialized`, so it is safe to repeat). Services are ClusterIP only, no NodePort. Nothing syncs until the OCI root Application exists (GOP-17). Before the first sync:
+`clusters/oci/data.yaml` (AppProject and Application `data`, sync wave -2) renders `platform/charts/shp-data` with `envs/oci/data.yaml` into namespace `data` (PSA restricted, default-deny NetworkPolicy): `postgresql-keycloak` and `postgresql-scheduling` (one StatefulSet, PVC, Service and Secret each, so the two databases share no server, credential or network path, ADR-0022) and `mongodb` (single-member replica set `rs0`, root user and keyfile authentication; the `replset-init` sidecar runs `rs.initiate()` only while `rs.status()` reports `NotYetInitialized`, so it is safe to repeat). Services are ClusterIP only, no NodePort. The root Application `bootstrap/root-oci.yaml` syncs it (GOP-17). Before the first sync:
 - Fill in `postgresql.image.digest` and `mongodb.image.digest` in `envs/oci/data.yaml`; the chart refuses to render while one is empty.
 - OCI Vault holds `keycloak-db-password` (also read by Keycloak), `scheduling-db-password`, `mongodb-root-password` and `mongodb-keyfile` (6 to 1024 base64 characters); the `ClusterSecretStore` `oci-vault` exists (GOP-16). The chart creates one `ExternalSecret` per database; no value is in git.
 - `tools/validate.sh` step 3g checks the render. Not verified on a cluster: the image tags and digests, PVC sizes, the MongoDB entrypoint with `--keyFile` and `MONGO_INITDB_ROOT_*`, the scheduling and MongoDB client labels (the clients are all pods of `shp-apps` until their labels are confirmed), and service connection strings.
+
+## Argo CD on the OCI VM (GOP-17)
+The OCI cluster (ADR-0021) is described by `clusters/oci/`, `envs/oci/` and `bootstrap/root-oci.yaml`. `uat` and `prod` are not changed.
+
+`install-k3d.sh` (application repo, `infra/bootstrap/`) creates the cluster but does not install Argo CD. The owner does it once, on the VM, from a checkout of this repository, after `install-k3d.sh`:
+
+```bash
+kubectl create namespace argocd
+kubectl create namespace monitoring
+kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin --from-file=admin-password=/dev/stdin   # type the password, then Ctrl-D twice (no newline)
+helm repo add argo https://argoproj.github.io/argo-helm
+helm upgrade --install argocd argo/argo-cd --version 10.11.5 -n argocd -f bootstrap/argocd-values-oci.yaml --wait
+kubectl apply -f bootstrap/root-oci.yaml
+```
+
+Sign in with `kubectl -n argocd port-forward svc/argocd-server 8443:443` as `admin`; the first password is in Secret `argocd-initial-admin-secret`. Change it and delete that Secret. No repository credential is needed.
+
+The root Application waits for each wave to be healthy (`clusters/oci/projects.yaml` lists the waves), so a missing Secret `grafana-admin`, or databases that cannot sync yet (empty image digests, no External Secrets), also hold back the later waves.
+
+Not ready on OCI: External Secrets and OCI Vault (GOP-16), the database image digests in `envs/oci/data.yaml` (GOP-11), the broker (GOP-12), service data settings and egress rules (GOP-13), MLflow and the retraining job, image digests in `envs/oci/<service>/values.yaml` (CIT-14; the promote pipeline writes only `uat` and `prod`), and the public host name in `envs/oci/platform.yaml`, `envs/oci/services.yaml` and `envs/oci/web/values.yaml`. The sizes are estimates; nothing is measured.
 
 ## Keycloak realm (IAM-01, IAM-06)
 `platform/charts/shp-keycloak/files/realm-shp.json` is a **copy** of `identity/realm/dist/realm-shp-prod.json` in the application repo, which `tools/identity/realm.py` builds from the same source as the local realm (so local and cluster cannot drift). Do not edit it here: change `identity/realm/` in the application repo, run the generator, and copy the file. `tools/validate.sh` always checks the copy for development content (users, `shp-test`, `localhost`, credentials); with `APP_DIR=<checkout of smart-hospital-platform>` it also compares the copy with the generated file, and CI sets `APP_DIR` from the `APP_DEPLOY_KEY` deploy key. It also fails when the rendered `/idp` route would expose the admin console, the master realm, client registration, health or metrics, when the real-client-IP policy or the route rate limit is missing, and when a realm allows self-registration with a starter password blacklist.

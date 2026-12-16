@@ -9,6 +9,8 @@ kind: AppProject
 metadata:
   name: observability
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"   # before every Application that names it (see projects.yaml)
 spec:
   description: Observability stack of the OCI cluster (SA)
   sourceRepos:

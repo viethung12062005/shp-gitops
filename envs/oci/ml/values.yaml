@@ -1,0 +1,10 @@
+# ml on OCI. No Application until image.digest is set. Data settings come with GOP-13. No canary yet: the single node
+# has no room reserved for a second ml pod (docs/04-devops/oci-k3d-runtime.md section 5).
+image:
+  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  digest: ""
+env:
+  OTEL_SERVICE_NAME: ml
+resources:
+  requests: { cpu: 50m, memory: 512Mi }
+  limits: { memory: 768Mi }

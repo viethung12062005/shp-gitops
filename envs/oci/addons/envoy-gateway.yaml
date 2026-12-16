@@ -1,0 +1,5 @@
+# Single node (GOP-14): one controller. The proxy is sized in envs/oci/platform.yaml.
+deployment:
+  replicas: 1
+  envoyGateway:
+    resources: { requests: { cpu: 40m, memory: 160Mi }, limits: { memory: 256Mi } }

@@ -1,0 +1,16 @@
+# gateway on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+image:
+  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  digest: ""
+env:
+  OTEL_SERVICE_NAME: gateway
+httpRoute:
+  enabled: true
+  parentRefs: [ { name: shp-gateway } ]
+  pathPrefixes: [/fhir, /api]
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
+resources:
+  requests: { cpu: 50m, memory: 384Mi }
+  limits: { memory: 512Mi }

@@ -1,0 +1,16 @@
+# Values of platform/charts/shp-baseline on the OCI cluster. FILL IN the empty fields once the public DNS name exists
+# (not secrets). Without a hostname the Gateway has only the HTTP listener and no certificate is requested.
+acrLoginServer: ghcr.io/viethung12062005   # the only registry path allowed for service images (ADR-0026)
+gateway:
+  hostname: ""              # FILL IN: public DNS name of the VM
+  acmeEmail: ""             # FILL IN: address for Let's Encrypt notices
+  acmeServer: https://acme-v02.api.letsencrypt.org/directory
+  acmeSolver: true          # admit the cert-manager HTTP-01 solver pod in shp-apps
+  xffNumTrustedHops: 0      # nothing in front of the k3d load balancer
+  # One Envoy proxy behind the k3s service load balancer (GOP-14). Controller and proxy together: 100m, 384Mi, 640Mi.
+  envoyProxy:
+    enabled: true
+    replicas: 1
+    resources:
+      requests: { cpu: 60m, memory: 224Mi }
+      limits: { memory: 384Mi }

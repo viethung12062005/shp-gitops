@@ -201,6 +201,97 @@ for f in sorted(glob.glob(sys.argv[1] + "/ml-retrain-*.yaml")):
         if not ok: print("  ", f, "FAILED:", name); bad += 1
 sys.exit(1 if bad else 0)
 PY
+
+echo "== 3g. OCI app-of-apps (GOP-17) and single-node sizing (GOP-14)"
+# Renders what clusters/oci would apply: add-on charts at their pinned versions, the baseline and every service.
+# Add-on renders go to a sub-directory: their CRDs have no kubeconform schema.
+mkdir "$OUT/addons"
+python3 -I - "$OUT" "$CHART" <<'PY' || fail=1
+import glob, os, subprocess, sys, yaml
+out, chart = sys.argv[1], sys.argv[2]
+bad = []
+def docs_of(path):
+    return [d for d in yaml.safe_load_all(open(path)) if d]
+def helm(target, path, *args):
+    run = subprocess.run(["helm", "template", *args], capture_output=True, text=True)
+    if run.returncode:
+        bad.append(f"{target}: render failed: {run.stderr.strip()[-600:]}"); return []
+    open(path, "w").write(run.stdout)
+    return docs_of(path)
+
+cluster = [d for f in sorted(glob.glob("clusters/oci/*.yaml")) for d in docs_of(f)]
+wave = lambda d: int(d["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
+projects = {d["metadata"]["name"]: d for d in cluster if d["kind"] == "AppProject"}
+for d in cluster:
+    if d["kind"] not in ("Application", "ApplicationSet"): continue
+    name = d["metadata"]["name"]
+    spec = d["spec"] if d["kind"] == "Application" else d["spec"]["template"]["spec"]
+    project = projects.get(spec["project"])
+    if project is None: bad.append(f"{name}: AppProject {spec['project']} is not in clusters/oci")
+    elif wave(project) >= wave(d): bad.append(f"{name}: AppProject {spec['project']} is not in an earlier sync wave")
+if docs_of("bootstrap/root-oci.yaml")[0]["spec"]["source"]["path"] != "clusters/oci": bad.append("root-oci does not point at clusters/oci")
+
+appsets = {d["metadata"]["name"]: d["spec"] for d in cluster if d["kind"] == "ApplicationSet"}
+rendered = {}
+for e in appsets["platform"]["generators"][0]["list"]["elements"]:
+    name = e["name"]
+    source = [e["chart"], "--repo", e["repoURL"]] if e["repoURL"].startswith("https://") else [f"oci://{e['repoURL']}/{e['chart']}"]
+    if e["repoURL"] not in projects["platform"]["spec"]["sourceRepos"]: bad.append(f"{name}: repo not allowed by the AppProject")
+    values = [a for f in (f"platform/addons/{name}/values.yaml", f"envs/oci/addons/{name}.yaml") for a in ("-f", f)]
+    rendered[name] = helm(name, f"{out}/addons/{name}.yaml", name, *source, "--version", e["version"], "--namespace", e["namespace"], *values)
+
+baseline_args = ["shp-baseline", "platform/charts/shp-baseline", "-f", "envs/oci/platform.yaml"]
+baseline = helm("shp-baseline", f"{out}/baseline-oci.yaml", *baseline_args,
+                "--set", "gateway.hostname=shp.example.org", "--set", "gateway.acmeEmail=ci@example.org")
+issuers = [d for d in baseline if d["kind"] == "ClusterIssuer"]
+if not issuers or "acme-v02.api" not in issuers[0]["spec"]["acme"]["server"]: bad.append("no production ACME issuer")
+proxies = [d for d in baseline if d["kind"] == "EnvoyProxy"]
+if len(proxies) != 1: bad.append("expected one EnvoyProxy")
+
+services = appsets["services"]["template"]["spec"]["sources"][0]
+if not services["targetRevision"].startswith("v"): bad.append("the microservice chart is not pinned to a tag")
+names = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/oci/*/values.yaml"))
+expected = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/prod/*/values.yaml"))
+if names != expected: bad.append(f"services of envs/oci {names} differ from envs/prod {expected}")
+for name in names:
+    rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "-f", "envs/services-common.yaml",
+                          "-f", "envs/oci/services.yaml", "-f", f"envs/oci/{name}/values.yaml", "--set", f"fullnameOverride={name}",
+                          "--set", f"image.repository=ghcr.io/viethung12062005/{name}", "--set", "image.digest=sha256:" + "0" * 64)
+# Rendered by step 3a from clusters/oci/observability.yaml.
+for f in sorted(glob.glob(f"{out}/oci-*.yaml")):
+    name = os.path.basename(f)[4:-5]
+    if not name.startswith("svc-"): rendered[name] = docs_of(f)
+
+def millis(value):
+    text = str(value or "0")
+    return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
+total = {}
+for name, docs in rendered.items():
+    for d in docs:
+        kind, spec = d["kind"], d.get("spec", {})
+        if kind == "PodDisruptionBudget": bad.append(f"{name}: renders a PodDisruptionBudget")
+        if kind in ("Prometheus", "Alertmanager"):
+            total[name] = total.get(name, 0) + millis(spec["resources"]["requests"]["cpu"])
+        if kind not in ("Deployment", "StatefulSet", "DaemonSet", "Rollout"): continue
+        replicas = spec.get("replicas", 1)
+        if replicas > 1: bad.append(f"{name}: {d['metadata']['name']} has {replicas} replicas")
+        for c in spec["template"]["spec"]["containers"]:
+            resources = c.get("resources") or {}
+            if "memory" not in resources.get("limits", {}): bad.append(f"{name}: container {c['name']} has no memory limit")
+            total[name] = total.get(name, 0) + millis(resources.get("requests", {}).get("cpu")) * replicas
+for p in proxies:
+    total["envoy-proxy"] = millis(p["spec"]["provider"]["kubernetes"]["envoyDeployment"]["container"]["resources"]["requests"]["cpu"])
+argocd = docs_of("bootstrap/argocd-values-oci.yaml")[0]
+total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
+if os.path.exists("envs/oci/keycloak.yaml"):
+    total["keycloak"] = millis(docs_of("envs/oci/keycloak.yaml")[0]["resources"]["requests"]["cpu"])
+for name, value in sorted(total.items()):
+    print(f"  cpu request {name}: {value}m")
+print(f"  cpu request total: {sum(total.values())}m (limit 3500m; data stores are not in the repository yet)")
+if sum(total.values()) > 3500: bad.append("CPU requests exceed 3.5 cores")
+print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
+sys.exit(1 if bad else 0)
+PY
 kubeconform -strict -summary "${SCHEMAS[@]}" "$OUT"/*.yaml clusters/*/*.yaml bootstrap/root-*.yaml || fail=1
 
 echo "== 3b. Keycloak realm copy (IAM-01): production content only, same as the application repo's source"
