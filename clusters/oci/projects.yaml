@@ -1,8 +1,10 @@
 # Argo CD permissions of the OCI cluster: platform add-ons and application services get separate projects; services may
 # only deploy into namespace shp-apps.
 # Sync waves of the root app-of-apps (GOP-17). Every AppProject (-5) exists before any Application that names it.
-#   -3 add-ons and CRDs   -2 baseline, telemetry stores, data stores (GOP-11, GOP-12)   -1 Keycloak, dashboards
-#    0 services
+#   -3 add-ons and CRDs   -2 baseline, telemetry stores, data stores (GOP-11, GOP-12)   -1 dashboards
+#    0 services, Keycloak (nothing waits for it)
+# The add-ons come from an ApplicationSet, whose health does not follow its Applications, so wave -2 can start before
+# the add-on CRDs exist; shp-baseline relies on its sync retry for that.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:

@@ -23,6 +23,8 @@ gateway:
   # true: admit the pod of the cert-manager HTTP-01 solver, which runs next to the Gateway in appsNamespace: its image
   # passes the registry rule, it is exempt from the probe rule, and Envoy may reach it.
   acmeSolver: false
+  # The only image the registry rule admits for that pod; same version as the cert-manager chart.
+  acmeSolverImage: quay.io/jetstack/cert-manager-acmesolver:v1.21.2
   # Data plane of the Gateway. Off = Envoy Gateway defaults. On = an EnvoyProxy in envoy-gateway-system with these
   # replicas and resources, exposed by a LoadBalancer Service (the k3s service load balancer on OCI).
   envoyProxy:

@@ -76,7 +76,8 @@ The OCI cluster (ADR-0021) is described by `clusters/oci/`, `envs/oci/` and `boo
 ```bash
 kubectl create namespace argocd
 kubectl create namespace monitoring
-kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin --from-file=admin-password=/dev/stdin   # type the password, then Ctrl-D twice (no newline)
+read -rsp "Grafana admin password: " pw; echo   # not echoed, not in the shell history
+printf '%s' "$pw" | kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin --from-file=admin-password=/dev/stdin; unset pw
 helm repo add argo https://argoproj.github.io/argo-helm
 helm upgrade --install argocd argo/argo-cd --version 10.11.5 -n argocd -f bootstrap/argocd-values-oci.yaml --wait
 kubectl apply -f bootstrap/root-oci.yaml

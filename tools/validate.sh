@@ -271,7 +271,10 @@ for name, docs in rendered.items():
         kind, spec = d["kind"], d.get("spec", {})
         if kind == "PodDisruptionBudget": bad.append(f"{name}: renders a PodDisruptionBudget")
         if kind in ("Prometheus", "Alertmanager"):
-            total[name] = total.get(name, 0) + millis(spec["resources"]["requests"]["cpu"])
+            replicas = spec.get("replicas", 1)
+            if replicas > 1: bad.append(f"{name}: {kind} has {replicas} replicas")
+            if "memory" not in spec["resources"].get("limits", {}): bad.append(f"{name}: {kind} has no memory limit")
+            total[name] = total.get(name, 0) + millis(spec["resources"]["requests"]["cpu"]) * replicas
         if kind not in ("Deployment", "StatefulSet", "DaemonSet", "Rollout"): continue
         replicas = spec.get("replicas", 1)
         if replicas > 1: bad.append(f"{name}: {d['metadata']['name']} has {replicas} replicas")
@@ -280,7 +283,13 @@ for name, docs in rendered.items():
             if "memory" not in resources.get("limits", {}): bad.append(f"{name}: container {c['name']} has no memory limit")
             total[name] = total.get(name, 0) + millis(resources.get("requests", {}).get("cpu")) * replicas
 for p in proxies:
-    total["envoy-proxy"] = millis(p["spec"]["provider"]["kubernetes"]["envoyDeployment"]["container"]["resources"]["requests"]["cpu"])
+    envoy = p["spec"]["provider"]["kubernetes"]["envoyDeployment"]
+    if envoy.get("replicas", 1) > 1: bad.append(f"envoy-proxy: {envoy['replicas']} replicas")
+    if "memory" not in envoy["container"]["resources"].get("limits", {}): bad.append("envoy-proxy: no memory limit")
+    total["envoy-proxy"] = millis(envoy["container"]["resources"]["requests"]["cpu"]) * envoy.get("replicas", 1)
+solver = docs_of("platform/charts/shp-baseline/values.yaml")[0]["gateway"]["acmeSolverImage"]
+certmanager = next(e for e in appsets["platform"]["generators"][0]["list"]["elements"] if e["name"] == "cert-manager")
+if not solver.endswith(":" + certmanager["version"]): bad.append("the ACME solver image does not match the cert-manager version")
 argocd = docs_of("bootstrap/argocd-values-oci.yaml")[0]
 total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
 if os.path.exists("envs/oci/keycloak.yaml"):

@@ -18,7 +18,7 @@ spec:
         pattern:
           spec:
             {{- $allowed := printf "%s/*" .Values.acrLoginServer }}
-            {{- if .Values.gateway.acmeSolver }}{{ $allowed = printf "%s | quay.io/jetstack/cert-manager-acmesolver:*" $allowed }}{{ end }}
+            {{- if .Values.gateway.acmeSolver }}{{ $allowed = printf "%s | %s" $allowed .Values.gateway.acmeSolverImage }}{{ end }}
             =(initContainers): [ { image: "{{ .Values.acrLoginServer }}/*" } ]
             containers: [ { image: "{{ $allowed }}" } ]
 ---
