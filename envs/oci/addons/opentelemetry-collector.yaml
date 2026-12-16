@@ -61,8 +61,10 @@ config:
         - 'replace_all_patterns(span.attributes, "value", "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]")'
         - 'replace_all_patterns(span.attributes, "value", "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]")'
         - 'replace_all_patterns(span.attributes, "value", "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]")'
+        - 'delete_matching_keys(spanevent.attributes, "(?i)(^|[._-])(password|passwd|secret|token|authorization|cookie|national_?id|cccd|cmnd|bhyt|insurance_?number|phone|email|full_?name|patient_?name|date_?of_?birth|dob|home_?address|diagnosis)$")'
         - 'replace_all_patterns(spanevent.attributes, "value", "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]")'
         - 'replace_all_patterns(spanevent.attributes, "value", "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]")'
+        - 'replace_all_patterns(spanevent.attributes, "value", "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]")'
   exporters:
     prometheusremotewrite:
       endpoint: http://prometheus.monitoring:9090/api/v1/write
