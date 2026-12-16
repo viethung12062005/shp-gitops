@@ -1,0 +1,109 @@
+# One PostgreSQL per database (ADR-0022): own StatefulSet, PVC, Service, Secret and NetworkPolicy. ClusterIP only, no NodePort.
+{{- range $name, $db := .Values.postgresql.instances }}
+{{- $full := printf "postgresql-%s" $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  namespace: {{ $.Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "shp-data.selector" $full | nindent 4 }}
+  ports:
+    - { name: postgresql, port: 5432, targetPort: postgresql, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  namespace: {{ $.Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  serviceName: {{ $full }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "shp-data.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: postgresql
+          image: {{ $.Values.postgresql.image.repository }}:{{ $.Values.postgresql.image.tag }}@{{ required "postgresql.image.digest is required (sha256:...)" $.Values.postgresql.image.digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - { name: postgresql, containerPort: 5432, protocol: TCP }
+          env:
+            - { name: POSTGRES_DB, value: {{ $db.database | quote }} }
+            - { name: POSTGRES_USER, value: {{ $db.username | quote }} }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $full }}, key: password } }
+            - { name: POSTGRES_INITDB_ARGS, value: "--auth-host=scram-sha-256" }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, {{ $db.username | quote }}, -d, {{ $db.database | quote }}] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, {{ $db.username | quote }}, -d, {{ $db.database | quote }}] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: {{- toYaml $.Values.postgresql.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $.Values.postgresql.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $.Values.postgresql.storage.size }}
+---
+# Password from OCI Vault (ADR-0025); only the name of the Vault secret is in git.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $full }}
+  namespace: {{ $.Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  refreshInterval: {{ $.Values.externalSecret.refreshInterval }}
+  secretStoreRef:
+    kind: {{ $.Values.externalSecret.storeRef.kind }}
+    name: {{ $.Values.externalSecret.storeRef.name }}
+  target:
+    name: {{ $full }}
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef: { key: {{ $db.passwordSecret }} }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  namespace: {{ $.Values.namespace }}
+spec:
+  podSelector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "shp-data.clientsFrom" (dict "clients" $db.clients "port" 5432) | nindent 4 }}
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+{{- end }}

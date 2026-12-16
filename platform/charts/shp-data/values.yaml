@@ -1,0 +1,59 @@
+# Per-environment values live in envs/oci/data.yaml (GOP-11). Only OCI uses this chart: Azure environments use managed databases.
+# Secrets: never in this repo. External Secrets Operator copies the OCI Vault secrets named below into Kubernetes Secrets
+# (ADR-0025). Create the Vault secrets before the first sync, or the pods wait for their Secret.
+namespace: data
+labelPartOf: shp-data
+
+externalSecret:
+  storeRef: { kind: ClusterSecretStore, name: oci-vault }   # created with the operator (GOP-16), same store as keycloak
+  refreshInterval: 1h
+
+# One StatefulSet, Service, PVC, Secret and NetworkPolicy per database, so the scheduling and Keycloak databases share no
+# server, no credential and no network path (ADR-0022). Pod label app.kubernetes.io/name = postgresql-<instance>.
+postgresql:
+  image:
+    repository: docker.io/library/postgres
+    tag: "17.5"
+    digest: ""                  # FILL IN: sha256 digest of the multi-arch (arm64) image; the render refuses an empty digest
+  storage:
+    size: 2Gi                   # starting size, confirm against oci-k3d-runtime.md
+    className: ""               # empty = the cluster default StorageClass (k3d local-path)
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+  instances:
+    keycloak:
+      database: keycloak
+      username: keycloak
+      passwordSecret: keycloak-db-password      # name in OCI Vault; the same secret feeds the keycloak ExternalSecret
+      clients:                                  # who may open 5432 (namespace, optional pod labels)
+        - namespace: shp-iam
+          podSelector: { app.kubernetes.io/name: keycloak }   # shp-keycloak chart, templates/_helpers.tpl
+    scheduling:
+      database: scheduling
+      username: scheduling
+      passwordSecret: scheduling-db-password    # name in OCI Vault, created for this database
+      clients:
+        - namespace: shp-apps
+          podSelector: {}                       # TODO: narrow to the scheduling pods once their labels are confirmed
+
+mongodb:
+  enabled: true
+  image:
+    repository: docker.io/library/mongo
+    tag: "8.0.4"
+    digest: ""                  # FILL IN: sha256 digest of the multi-arch (arm64) image
+  replicaSet: rs0               # single member; initialised by the replset-init sidecar, safe to run again
+  rootUsername: root
+  rootPasswordSecret: mongodb-root-password     # name in OCI Vault
+  keyfileSecret: mongodb-keyfile                # name in OCI Vault; 6 to 1024 base64 characters (internal authentication)
+  wiredTigerCacheSizeGB: "0.25"
+  storage:
+    size: 5Gi                   # starting size, confirm against oci-k3d-runtime.md
+    className: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  clients:
+    - namespace: shp-apps
+      podSelector: {}           # TODO: narrow to the services that use MongoDB

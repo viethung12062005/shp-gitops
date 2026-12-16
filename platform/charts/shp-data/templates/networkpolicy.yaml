@@ -1,0 +1,10 @@
+# Every pod in the data namespace starts with no ingress and no egress (ADR-0022). Each database opens only its own clients
+# (templates/postgresql.yaml, templates/mongodb.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
