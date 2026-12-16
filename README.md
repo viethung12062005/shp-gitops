@@ -54,6 +54,13 @@ Fill in the fields that are still empty. None of them is a secret; the values co
 Check with `tools/validate.sh --strict` (it fails while a field is empty). Secrets, including Argo CD's repo read credential and the
 Application Insights connection string, are created by ENV-01 directly inside the cluster from Key Vault. **Never commit a secret to this repo.**
 
+## Keycloak on OCI (IAM-01)
+`clusters/oci/keycloak.yaml` (AppProject and Application `keycloak`) renders the same chart with `envs/oci/keycloak.yaml`: one replica, `start --optimized`, database `postgresql-keycloak` in namespace `data`, an `ExternalSecret` from OCI Vault. Nothing syncs it until the OCI root Application exists (GOP-17). Before the first sync:
+- Fill in `hostname`, `image.digest` (published optimized image, CIT-14), `smtp.host`, `smtp.from` and `smtp.user`; the chart refuses to render while one is empty.
+- OCI Vault holds `keycloak-db-password`, `keycloak-admin-password` and `keycloak-smtp-password`; the `ClusterSecretStore` `oci-vault` exists (GOP-16).
+- The database pods carry `app.kubernetes.io/name: postgresql-keycloak` and their NetworkPolicy admits `shp-iam` on 5432 (GOP-11).
+- Not verified on a cluster: the discovery and JWKS fetch from the Kubernetes API server, ExternalSecret sync, the database path and mail. Behind the k3d load balancer all clients may share one source address, so measure the `/idp` rate limit before real use.
+
 ## Keycloak realm (IAM-01, IAM-06)
 `platform/charts/shp-keycloak/files/realm-shp.json` is a **copy** of `identity/realm/dist/realm-shp-prod.json` in the application repo, which `tools/identity/realm.py` builds from the same source as the local realm (so local and cluster cannot drift). Do not edit it here: change `identity/realm/` in the application repo, run the generator, and copy the file. `tools/validate.sh` always checks the copy for development content (users, `shp-test`, `localhost`, credentials); with `APP_DIR=<checkout of smart-hospital-platform>` it also compares the copy with the generated file, and CI sets `APP_DIR` from the `APP_DEPLOY_KEY` deploy key. It also fails when the rendered `/idp` route would expose the admin console, the master realm, client registration, health or metrics, when the real-client-IP policy or the route rate limit is missing, and when a realm allows self-registration with a starter password blacklist.
 

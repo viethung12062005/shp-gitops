@@ -50,10 +50,33 @@ spec:
         - podSelector:
             matchLabels: {{- include "shp-keycloak.selector" . | nindent 14 }}
       ports: [ { port: 7800, protocol: TCP } ]
-    # IAM PostgreSQL (private endpoint)
+    # IAM PostgreSQL: the database pods (in-cluster) or the private endpoint range
     - to:
+        {{- if .Values.database.namespace }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.database.namespace }} } }
+          podSelector:
+            matchLabels: {{- required "database.podSelector is required with database.namespace" .Values.database.podSelector | toYaml | nindent 14 }}
+        {{- else }}
         - ipBlock: { cidr: {{ .Values.database.egressCidr | quote }} }
+        {{- end }}
       ports: [ { port: {{ .Values.database.port }}, protocol: TCP } ]
+    {{- with .Values.kubernetesClientAuth.apiServer.cidrs }}
+    # API server: discovery + JWKS of an in-cluster issuer
+    - to:
+        {{- range . }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports:
+        {{- range $.Values.kubernetesClientAuth.apiServer.ports }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+    {{- end }}
+    {{- if .Values.smtp.enabled }}
+    # Mail relay (public)
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: [ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 ] }
+      ports: [ { port: {{ .Values.smtp.port }}, protocol: TCP } ]
+    {{- end }}
     {{- if .Values.kubernetesClientAuth.egress }}
     # OIDC discovery + JWKS of the cluster (service-account client authentication, IAM-02)
     - to:

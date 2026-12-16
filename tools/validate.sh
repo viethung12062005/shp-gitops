@@ -28,6 +28,12 @@ for f in clusters/uat/*.yaml; do
 done
 
 echo "== 3. Render + kubeconform"
+# Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; checked again in step 3f.
+KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set hostname=shp.example.org
+  --set smtp.host=smtp.example.org --set smtp.from=no-reply@example.org --set smtp.user=ci)
+KC_DIGEST="image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000"
+helm template "${KC_OCI[@]}" --set "$KC_DIGEST" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
+if helm template "${KC_OCI[@]}" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
 for env in uat prod; do
   helm template shp-baseline platform/charts/shp-baseline -f "envs/$env/platform.yaml" \
     --set acrLoginServer=acrshpci.azurecr.io --set gateway.hostname=api.$env.example.org --set gateway.acmeEmail=ci@example.org \
@@ -250,13 +256,16 @@ for env in ("uat", "prod"):
         bad.append(f"{env}: numTrustedHops is not set ({hops!r}); the /idp rate limit would key on the proxy address")
     keycloak = [d for d in yaml.safe_load_all(open(f"{out}/keycloak-{env}.yaml")) if d]
     services = {d["metadata"]["name"]: d for d in keycloak if d.get("kind") == "Service"}
-    policy_value = services.get("keycloak", {}).get("spec", {}).get("externalTrafficPolicy")
-    if policy_value not in ("Local", "Cluster"):
+    spec = services.get("keycloak", {}).get("spec", {})
+    # The API server rejects externalTrafficPolicy on a ClusterIP Service; an exposed Service must set it.
+    if spec.get("type") == "ClusterIP" and "externalTrafficPolicy" in spec:
+        bad.append(f"{env}: ClusterIP Service keycloak sets externalTrafficPolicy")
+    if spec.get("type") != "ClusterIP" and spec.get("externalTrafficPolicy") not in ("Local", "Cluster"):
         bad.append(f"{env}: Service keycloak has no externalTrafficPolicy")
     # The rate limit that needs the client IP must still be there.
     if not any(d.get("kind") == "BackendTrafficPolicy" and d["metadata"]["name"] == "idp" for d in keycloak):
         bad.append(f"{env}: BackendTrafficPolicy idp (rate limit) is gone")
-print("  " + ("\n  ".join(bad) if bad else "ok: ClientTrafficPolicy targets the Gateway, offset 0 hops, Service keeps the address, rate limit present"))
+print("  " + ("\n  ".join(bad) if bad else "ok: ClientTrafficPolicy targets the Gateway, offset 0 hops, Service fields valid, rate limit present"))
 sys.exit(1 if bad else 0)
 PY
 
@@ -282,6 +291,38 @@ for env in ("uat", "prod"):
         notes[-1] += f" (starter list; --strict refuses it: {minimum} entries required)"
 print("  " + "\n  ".join(problems + notes))
 sys.exit(1 if problems else 0)
+PY
+
+echo "== 3f. Keycloak on OCI (IAM-01)"
+python3 -I - "$OUT/keycloak-oci.yaml" <<'PY' || fail=1
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kinds = {d["kind"] for d in docs}
+def one(kind, name):
+    return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)
+dep = one("Deployment", "keycloak")["spec"]
+c = dep["template"]["spec"]["containers"][0]
+env = {e["name"]: e for e in c["env"]}
+egress = one("NetworkPolicy", "keycloak")["spec"]["egress"]
+db = [r for r in egress if [p["port"] for p in r["ports"]] == [5432]]
+secret = one("ExternalSecret", "keycloak")["spec"] if "ExternalSecret" in kinds else {"data": []}
+checks = {
+    "1 replica": dep["replicas"] == 1,
+    "start --optimized": c["args"][:2] == ["start", "--optimized"],
+    "image pinned by digest": "@sha256:" in c["image"],
+    "requests 150m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "150m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
+    "no SecretProviderClass": "SecretProviderClass" not in kinds,
+    "Vault secret names": sorted(d["remoteRef"]["key"] for d in secret["data"]) == ["keycloak-admin-password", "keycloak-db-password", "keycloak-smtp-password"],
+    "SHP_SMTP_* set": all("SHP_SMTP_" + n in env for n in ("HOST", "PORT", "FROM", "USER", "PASSWORD")),
+    "SMTP password from the Secret": "valueFrom" in env.get("SHP_SMTP_PASSWORD", {}),
+    "in-cluster issuer": env["SHP_K8S_OIDC_ISSUER"]["value"] == "https://kubernetes.default.svc.cluster.local",
+    "ServiceAccount token mounted": dep["template"]["spec"]["automountServiceAccountToken"] is True,
+    "database egress selects pods in data": len(db) == 1 and "ipBlock" not in db[0]["to"][0] and "podSelector" in db[0]["to"][0]
+        and db[0]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "data",
+}
+bad = [name for name, ok in checks.items() if not ok]
+print("  " + ("FAILED: " + ", ".join(bad) if bad else "ok"))
+sys.exit(1 if bad else 0)
 PY
 
 echo "== 4. Required placeholders still empty"

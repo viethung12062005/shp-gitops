@@ -9,6 +9,11 @@ image:
   tag: "26.8.2"
   digest: sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
 
+# true = `start --optimized` for an image built with `kc.sh build` (application repo, identity/keycloak/Dockerfile, target
+# `optimized`). The render then refuses an empty image.digest.
+start:
+  optimized: false
+
 # Public host of the platform, the same as gateway.hostname in envs/<env>/platform.yaml. Issuer = https://<hostname>/idp/realms/shp
 hostname: ""
 
@@ -18,6 +23,9 @@ database:                        # IAC-16 output keycloak_values.database
   name: keycloak
   username: keycloak
   egressCidr: 10.0.0.0/8         # private endpoint subnet (same convention as envs/services-common.yaml)
+  # In-cluster database: set both, and egress selects these pods instead of egressCidr.
+  namespace: ""
+  podSelector: {}                # labels of the database pods
 
 # Secrets: Key Vault through the Secrets Store CSI driver (never in this repo). The CSI volume is mounted by the pods and
 # synced into the Kubernetes Secret named below, which the container reads as environment variables.
@@ -30,8 +38,26 @@ keyVault:
   adminPasswordSecret: keycloak-admin-password
 secret:
   name: keycloak-secrets         # synced Secret; keys: db-password, admin-password
-  # false = do not create a SecretProviderClass; the Secret above must already exist (local kind test only).
+  # false = do not create a SecretProviderClass; the Secret above comes from externalSecret or already exists (local kind test).
   fromKeyVault: true
+
+# OCI (ADR-0025): External Secrets Operator copies the OCI Vault secrets into the Secret named above. Needs secret.fromKeyVault=false.
+externalSecret:
+  enabled: false
+  storeRef: { kind: ClusterSecretStore, name: oci-vault }   # created with the operator (GOP-16)
+  refreshInterval: 1h
+  dbPasswordSecret: keycloak-db-password                     # names in OCI Vault
+  adminPasswordSecret: keycloak-admin-password
+  smtpPasswordSecret: keycloak-smtp-password                 # used when smtp.enabled
+
+# Mail relay of the realm (the SHP_SMTP_* placeholders). The password is key smtp-password of the Secret above.
+# Keycloak refuses to import the realm when `from` is not a valid address.
+smtp:
+  enabled: false
+  host: ""
+  port: 587
+  from: ""
+  user: ""
 
 # Kubernetes service-account client authentication (IAM-02): Keycloak fetches the cluster's OIDC discovery/JWKS over HTTPS.
 kubernetesClientAuth:
@@ -39,6 +65,11 @@ kubernetesClientAuth:
   # (shp-infra, IAC-02/IAC-16 input). Keycloak fetches <issuer>/.well-known/openid-configuration and the keys from it.
   issuer: ""
   egress: true                   # allow outbound 443 for that fetch (AKS OIDC issuer is public)
+  # In-cluster issuer (https://kubernetes.default.svc.cluster.local): Keycloak needs its ServiceAccount token and the cluster
+  # CA (both mounted by automountToken), and egress to the API server. The policy is applied after the Service address is
+  # translated, so list the node address range and the API port.
+  automountToken: false
+  apiServer: { cidrs: [], ports: [443, 6443] }
 
 realm:
   importFile: files/realm-shp.json   # built by tools/identity/realm.py in the application repo; do not edit by hand
@@ -66,8 +97,8 @@ route:
 service:
   # ClusterIP: Keycloak is reachable through the Gateway's HTTPRoute and from shp-apps for the JWKS only.
   type: ClusterIP
-  # IAM-06 (B2): Local keeps the client address and never forwards to another node. It matters once this Service is
-  # exposed through a node port or a load balancer; the ClusterIP path already keeps the source address.
+  # IAM-06 (B2): Local keeps the client address and never forwards to another node. Rendered only for NodePort and
+  # LoadBalancer: the API server rejects the field on a ClusterIP Service, whose path already keeps the source address.
   externalTrafficPolicy: Local
 
 networkPolicy:

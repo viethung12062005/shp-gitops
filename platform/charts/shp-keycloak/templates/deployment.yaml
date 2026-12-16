@@ -25,7 +25,7 @@ spec:
         checksum/blacklist: {{ .Files.Get .Values.passwordBlacklist.file | sha256sum }}
     spec:
       serviceAccountName: keycloak
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ .Values.kubernetesClientAuth.automountToken }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -40,9 +40,16 @@ spec:
             matchLabels: {{- include "shp-keycloak.selector" . | nindent 14 }}
       containers:
         - name: keycloak
+          {{- if .Values.start.optimized }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}@{{ required "image.digest is required with start.optimized (published optimized image)" .Values.image.digest }}"
+          {{- else }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ end }}"
+          {{- end }}
           args:
             - start
+            {{- if .Values.start.optimized }}
+            - --optimized
+            {{- end }}
             - --import-realm
             - --db=postgres
             - --db-url-host={{ required "database.host is required (terraform output keycloak_values)" .Values.database.host }}
@@ -71,6 +78,14 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ .Values.secret.name }}, key: admin-password } }
             - name: KC_DB_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ .Values.secret.name }}, key: db-password } }
+            {{- if .Values.smtp.enabled }}
+            - { name: SHP_SMTP_HOST, value: {{ required "smtp.host is required" .Values.smtp.host | quote }} }
+            - { name: SHP_SMTP_PORT, value: {{ .Values.smtp.port | quote }} }
+            - { name: SHP_SMTP_FROM, value: {{ required "smtp.from is required" .Values.smtp.from | quote }} }
+            - { name: SHP_SMTP_USER, value: {{ required "smtp.user is required" .Values.smtp.user | quote }} }
+            - name: SHP_SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secret.name }}, key: smtp-password } }
+            {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
             - { name: management, containerPort: 9000 }
