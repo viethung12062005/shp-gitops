@@ -1,0 +1,106 @@
+# OCI overrides on top of platform/addons/kube-prometheus-stack/values.yaml (scrape jobs and alert routing come from
+# there). Sizes: oci-k3d-runtime.md section 5 (estimated, not measured). Node-exporter and kube-state-metrics get the
+# design's numbers; the Prometheus operator is not in that table and gets a small budget of its own.
+grafana:
+  enabled: true
+  # Never a password in git. The Secret comes from OCI Vault (GOP-16).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # Not public: ClusterIP only, reached with `kubectl port-forward` through the SSH tunnel.
+  service: { type: ClusterIP }
+  ingress: { enabled: false }
+  persistence: { enabled: true, type: pvc, storageClassName: local-path, size: 1Gi }
+  deploymentStrategy: { type: Recreate }
+  grafana.ini:
+    auth.anonymous: { enabled: false }
+    users: { allow_sign_up: false }
+    analytics: { reporting_enabled: false, check_for_updates: false }
+  # Grafana plus its one sidecar stay within 50m / 192Mi requested and 320Mi limit.
+  resources:
+    requests: { cpu: 40m, memory: 128Mi }
+    limits: { memory: 224Mi }
+  sidecar:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 96Mi }
+    dashboards: { enabled: true, label: grafana_dashboard, labelValue: "1", resource: configmap }
+    # Data sources are provisioned from the block below, so no second sidecar.
+    datasources: { enabled: false }
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://prometheus.monitoring:9090
+          isDefault: true
+          jsonData:
+            exemplarTraceIdDestinations: [{ name: trace_id, datasourceUid: tempo }]
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki.observability:3100
+          jsonData:
+            derivedFields:
+              - name: trace_id
+                matcherRegex: '"trace_id"\s*:\s*"(\w+)"'
+                url: "$${__value.raw}"
+                datasourceUid: tempo
+        - name: Tempo
+          uid: tempo
+          type: tempo
+          access: proxy
+          url: http://tempo.observability:3200
+          jsonData:
+            tracesToLogsV2: { datasourceUid: loki, filterByTraceID: true }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 48Mi }
+      limits: { memory: 96Mi }
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 1Gi } }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { memory: 192Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { memory: 192Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+prometheus:
+  prometheusSpec:
+    # 3 days: the disk of the VM is small. The 30-day error-budget window of uat/prod is not available here.
+    retention: 3d
+    retentionSize: 2GB
+    # The collector writes the OTLP metrics here.
+    enableRemoteWriteReceiver: true
+    # Scrape every ServiceMonitor (Loki, Tempo, collector), not only the ones of this Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 768Mi }
+      limits: { memory: 896Mi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 3Gi } }

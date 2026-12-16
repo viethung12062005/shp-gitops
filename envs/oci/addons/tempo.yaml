@@ -1,0 +1,21 @@
+# Tempo single binary on the OCI VM: local block storage, 3 days (grafana-community/tempo).
+# Sizes: oci-k3d-runtime.md section 5 (estimated). Plain HTTP inside the cluster until GOP-23.
+tempo:
+  retention: 72h
+  reportingEnabled: false
+  # OTLP from the collector only.
+  receivers:
+    jaeger: null
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: { endpoint: "0.0.0.0:4318" }
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+persistence:
+  enabled: true
+  storageClassName: local-path
+  size: 2Gi
+serviceMonitor:
+  enabled: true
