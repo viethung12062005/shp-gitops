@@ -106,6 +106,43 @@ else:
     services = {(d["metadata"]["name"], p["port"]) for d in everything if d["kind"] == "Service" for p in d["spec"]["ports"]}
     for need in (("opentelemetry-collector", 4318), ("loki", 3100), ("tempo", 3200), ("tempo", 4317)):
         if need not in services: bad.append(f"no Service {need[0]} with port {need[1]}")
+    # What would run, printed for the reader of the log and compared with oci-k3d-runtime.md section 5. A values key
+    # that a chart does not know is ignored silently, so the sizes are read back from the render.
+    sizes = {}
+    def record(chart, name, c):
+        r = c.get("resources") or {}
+        sizes[f"{chart}/{name}"] = (r.get("requests", {}).get("cpu"), r.get("requests", {}).get("memory"), r.get("limits", {}).get("memory"))
+    for chart, docs in rendered.items():
+        for d in docs:
+            kind, name = d["kind"], d["metadata"]["name"]
+            if kind in ("Deployment", "StatefulSet", "DaemonSet"):
+                pod = d["spec"]["template"]["spec"]
+                for c in pod["containers"]:
+                    record(chart, f"{name}/{c['name']}", c)
+                    if any(p.get("hostPort") for p in c.get("ports", [])) and not pod.get("hostNetwork"):
+                        bad.append(f"{chart}: {name} opens a host port")
+                claims = [(t["metadata"]["name"], t["spec"].get("storageClassName"), t["spec"]["resources"]["requests"]["storage"])
+                          for t in d["spec"].get("volumeClaimTemplates", [])]
+                print(f"  {chart}: {kind} {name} replicas={d['spec'].get('replicas', '-')} claims={claims}")
+            elif kind == "PersistentVolumeClaim":
+                print(f"  {chart}: claim {name} {d['spec'].get('storageClassName')} {d['spec']['resources']['requests']['storage']}")
+            elif kind in ("Prometheus", "Alertmanager"):
+                record(chart, kind, d["spec"])
+                print(f"  {chart}: {kind} {name} storage={d['spec'].get('storage')}")
+            elif kind == "ServiceMonitor" and chart != "kube-prometheus-stack":
+                print(f"  {chart}: ServiceMonitor {name}")
+    for name, value in sorted(sizes.items()):
+        print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
+    expected = {"/Prometheus": ("100m", "768Mi", "896Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
+                "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "256Mi", "512Mi"),
+                "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "128Mi", "224Mi"),
+                "/grafana-sc-dashboard": ("10m", "64Mi", "96Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
+                "/node-exporter": ("10m", "32Mi", "64Mi")}
+    for suffix, want in expected.items():
+        found = [v for k, v in sizes.items() if k.endswith(suffix)]
+        if found != [want]: bad.append(f"size of {suffix[1:]}: rendered {found}, expected {want}")
+    relay = next(yaml.safe_load(d["data"]["relay"]) for d in rendered["opentelemetry-collector"] if d["kind"] == "ConfigMap")
+    print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
     # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
     config = yaml.safe_load(open("envs/oci/addons/opentelemetry-collector.yaml"))["config"]
     literal = r'"((?:\\.|[^"\\])*)"'
