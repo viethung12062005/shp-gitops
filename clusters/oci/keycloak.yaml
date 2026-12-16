@@ -1,0 +1,39 @@
+# Keycloak on the OCI k3d VM (IAM-01, ADR-0017, ADR-0021): namespace shp-iam, realm `shp` imported from code, /idp route on
+# the shared Gateway in shp-apps. Needs the Gateway API CRDs, External Secrets Operator (GOP-16) and the database (GOP-11).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: keycloak
+  namespace: argocd
+spec:
+  description: Identity provider of the OCI cluster (SA)
+  sourceRepos:
+    - https://github.com/viethung12062005/shp-gitops.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: shp-iam }
+    - { server: https://kubernetes.default.svc, namespace: shp-apps }   # HTTPRoute idp and its rate limit
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keycloak
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: keycloak
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-keycloak
+    helm:
+      valueFiles: [../../../envs/oci/keycloak.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shp-iam
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 10, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }   # wait for CRDs, database and Secret
