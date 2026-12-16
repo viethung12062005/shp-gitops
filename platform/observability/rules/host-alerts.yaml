@@ -1,0 +1,95 @@
+# Cause-based host, pod and telemetry alerts (OBS-06 part; app repo docs/04-devops/oci-observability.md section 7).
+# Every alert has a runbook in the application repository under docs/04-devops/runbooks/.
+# Unit tests: tests/promtool/host-alerts_test.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shp-host-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: smart-hospital-platform
+    prometheus: shp
+spec:
+  groups:
+    - name: shp-node
+      interval: 30s
+      rules:
+        # A k3d node sees the same host disk through several bind mounts: one series per device.
+        - alert: ShpNodeDiskAlmostFull
+          expr: |
+            max by (instance, device) (1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs"}) > 0.80
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Disk {{ $labels.device }} on {{ $labels.instance }} is above 80%."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpNodeDiskAlmostFull.md"
+        - alert: ShpNodeDiskCritical
+          expr: |
+            max by (instance, device) (1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs"}) > 0.90
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Disk {{ $labels.device }} on {{ $labels.instance }} is above 90%."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpNodeDiskCritical.md"
+        - alert: ShpNodeDiskFillingUp
+          expr: |
+            min by (instance, device) (predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs"}[6h], 86400)) < 0
+          for: 1h
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Disk {{ $labels.device }} on {{ $labels.instance }} is predicted to fill within 24 hours."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpNodeDiskFillingUp.md"
+        - alert: ShpNodeMemoryHigh
+          expr: |
+            (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.80
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Memory use on {{ $labels.instance }} has been above 80% for 15 minutes."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpNodeMemoryHigh.md"
+
+    - name: shp-pods
+      interval: 30s
+      rules:
+        - alert: ShpContainerOOMKilled
+          expr: |
+            (increase(kube_pod_container_status_restarts_total[15m]) > 0)
+            and on (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1)
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} was OOM killed."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpContainerOOMKilled.md"
+        - alert: ShpPodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total[15m]) > 3
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted more than 3 times in 15 minutes."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpPodCrashLooping.md"
+
+    - name: shp-telemetry
+      interval: 30s
+      rules:
+        - alert: ShpTelemetryTargetDown
+          expr: |
+            up{job=~".*(prometheus|alertmanager|loki|tempo|opentelemetry|otel-collector|grafana).*"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Telemetry target {{ $labels.job }} is down."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpTelemetryTargetDown.md"

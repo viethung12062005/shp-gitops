@@ -1,0 +1,61 @@
+# Unit tests for platform/observability/rules/host-alerts.yaml. rules.yaml is the `spec` of that PrometheusRule.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: disk above 90 percent fires the warning and the critical alert
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{instance="n", device="/dev/sda1", fstype="ext4"}'
+        values: '100x30'
+      - series: 'node_filesystem_avail_bytes{instance="n", device="/dev/sda1", fstype="ext4"}'
+        values: '5x30'
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing", alertname=~"ShpNodeDisk(AlmostFull|Critical)"})'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{alertname="ShpNodeDiskAlmostFull"}'
+            value: 1
+          - labels: '{alertname="ShpNodeDiskCritical"}'
+            value: 1
+  - name: a half empty disk and free memory are quiet
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{instance="n", device="/dev/sda1", fstype="ext4"}'
+        values: '100x30'
+      - series: 'node_filesystem_avail_bytes{instance="n", device="/dev/sda1", fstype="ext4"}'
+        values: '50x30'
+      - series: 'node_memory_MemTotal_bytes{instance="n"}'
+        values: '100x30'
+      - series: 'node_memory_MemAvailable_bytes{instance="n"}'
+        values: '50x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 25m
+        exp_samples: []
+  - name: memory, restart and telemetry alerts fire
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{instance="n"}'
+        values: '100x30'
+      - series: 'node_memory_MemAvailable_bytes{instance="n"}'
+        values: '10x30'
+      - series: 'kube_pod_container_status_restarts_total{namespace="shp-apps", pod="p", container="c"}'
+        values: '0+1x30'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="shp-apps", pod="p", container="c", reason="OOMKilled"}'
+        values: '1x30'
+      - series: 'up{job="loki", instance="l"}'
+        values: '0x30'
+      - series: 'up{job="shp-apps-java", instance="a"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 25m
+        exp_samples:
+          - labels: '{alertname="ShpContainerOOMKilled"}'
+            value: 1
+          - labels: '{alertname="ShpNodeMemoryHigh"}'
+            value: 1
+          - labels: '{alertname="ShpPodCrashLooping"}'
+            value: 1
+          - labels: '{alertname="ShpTelemetryTargetDown"}'
+            value: 1
