@@ -1,0 +1,191 @@
+# In-cluster observability of the single OCI k3d VM (OBS-05; application repo docs/04-devops/oci-observability.md and
+# oci-k3d-runtime.md section 5). Chart versions pinned. Values: envs/oci/addons/<name>.yaml.
+# Waves: kube-prometheus-stack (-3, installs the CRDs), Loki/Tempo/collector (-2), dashboards and rules (-1), scrape ingress (0).
+#
+# Created outside git before the first sync, from OCI Vault (GOP-16): Secret `grafana-admin` in namespace `monitoring`,
+# keys `admin-user` and `admin-password`. Grafana does not start without it. There is no default password.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: observability
+  namespace: argocd
+spec:
+  description: Observability stack of the OCI cluster (SA)
+  sourceRepos:
+    - https://github.com/viethung12062005/shp-gitops.git
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana-community.github.io/helm-charts
+    - https://open-telemetry.github.io/opentelemetry-helm-charts
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: monitoring }
+    - { server: https://kubernetes.default.svc, namespace: observability }
+    # kube-prometheus-stack creates scrape Services for the k3s add-ons here.
+    - { server: https://kubernetes.default.svc, namespace: kube-system }
+    # Only the NetworkPolicy that lets Prometheus scrape the services.
+    - { server: https://kubernetes.default.svc, namespace: shp-apps }
+  clusterResourceWhitelist:
+    - { group: apiextensions.k8s.io, kind: CustomResourceDefinition }
+    - { group: rbac.authorization.k8s.io, kind: ClusterRole }
+    - { group: rbac.authorization.k8s.io, kind: ClusterRoleBinding }
+    - { group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration }
+    - { group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration }
+    - { group: "", kind: Namespace }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  project: observability
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: "92.16.2"
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/platform/addons/kube-prometheus-stack/values.yaml
+          - $values/envs/oci/addons/kube-prometheus-stack.yaml
+    - repoURL: https://github.com/viethung12062005/shp-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: observability
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: loki
+      targetRevision: "22.1.1"
+      helm:
+        releaseName: loki
+        valueFiles:
+          - $values/envs/oci/addons/loki.yaml
+    - repoURL: https://github.com/viethung12062005/shp-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tempo
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: observability
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: tempo
+      targetRevision: "3.2.2"
+      helm:
+        releaseName: tempo
+        valueFiles:
+          - $values/envs/oci/addons/tempo.yaml
+    - repoURL: https://github.com/viethung12062005/shp-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opentelemetry-collector
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: observability
+  sources:
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-collector
+      targetRevision: "0.177.0"
+      helm:
+        releaseName: opentelemetry-collector
+        # platform/addons/opentelemetry-collector/values.yaml is the Azure exporter setup and is not loaded here.
+        valueFiles:
+          - $values/envs/oci/addons/opentelemetry-collector.yaml
+    - repoURL: https://github.com/viethung12062005/shp-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+# Dashboards, Prometheus rules and the stable `prometheus` Service (the same directory as uat and prod).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability-resources
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: observability
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/observability
+    directory: { recurse: true }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+# Lets Prometheus reach the services, which otherwise admit only their own namespace (or Envoy). The long retry
+# covers the first install, where namespace shp-apps comes from shp-baseline.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability-scrape-ingress
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: observability
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/oci/observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shp-apps
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 20, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }

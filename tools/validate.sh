@@ -53,6 +53,119 @@ for env in uat prod; do
       --set image.digest="sha256:$(printf '0%.0s' {1..64})" --set workloadIdentity.clientId=00000000-0000-0000-0000-000000000000       > "$OUT/$env-$svc.yaml" || { echo "  render failed: $env/$svc"; fail=1; }
   done
 done
+echo "== 3a. OCI observability stack (OBS-05): render the pinned charts of clusters/oci/observability.yaml"
+# Chart versions and value files are read from the Argo CD Applications, so this renders what the cluster would apply.
+python3 -I - "$OUT" <<'PY' || fail=1
+import json, re, subprocess, sys, yaml
+out = sys.argv[1]
+bad = []
+apps = [d for d in yaml.safe_load_all(open("clusters/oci/observability.yaml")) if d]
+project = next(d for d in apps if d["kind"] == "AppProject")
+allowed_repos = set(project["spec"]["sourceRepos"])
+rendered = {}
+for app in (d for d in apps if d["kind"] == "Application"):
+    name, spec = app["metadata"]["name"], app["spec"]
+    for source in spec.get("sources", []):
+        if "chart" not in source: continue
+        if source["repoURL"] not in allowed_repos: bad.append(f"{name}: repo not allowed by the AppProject")
+        cmd = ["helm", "template", source["helm"]["releaseName"], source["chart"], "--repo", source["repoURL"],
+               "--version", source["targetRevision"], "--namespace", spec["destination"]["namespace"],
+               "--api-versions", "monitoring.coreos.com/v1"]
+        for f in source["helm"]["valueFiles"]:
+            cmd += ["-f", f.replace("$values/", "")]
+        run = subprocess.run(cmd, capture_output=True, text=True)
+        if run.returncode:
+            bad.append(f"{name}: render failed: {run.stderr.strip()[-600:]}"); continue
+        open(f"{out}/oci-{name}.yaml", "w").write(run.stdout)
+        rendered[name] = [d for d in yaml.safe_load_all(run.stdout) if d]
+if sorted(rendered) != ["kube-prometheus-stack", "loki", "opentelemetry-collector", "tempo"]:
+    bad.append(f"expected four rendered charts, got {sorted(rendered)}")
+else:
+    cluster_ok = {(r["group"], r["kind"]) for r in project["spec"]["clusterResourceWhitelist"]}
+    namespaces = {d["namespace"] for d in project["spec"]["destinations"]}
+    everything = [d for docs in rendered.values() for d in docs]
+    for d in everything:
+        api, kind = d["apiVersion"], d["kind"]
+        if kind in ("ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition", "ValidatingWebhookConfiguration",
+                    "MutatingWebhookConfiguration", "Namespace", "PriorityClass", "APIService", "StorageClass"):
+            group = api.split("/")[0] if "/" in api else ""
+            if (group, kind) not in cluster_ok: bad.append(f"AppProject refuses cluster resource {kind}")
+        ns = d["metadata"].get("namespace")
+        if ns and ns not in namespaces: bad.append(f"AppProject refuses namespace {ns} ({kind} {d['metadata']['name']})")
+        if kind == "Secret" and "admin-password" in (d.get("data") or {}): bad.append("a Grafana admin password is rendered")
+    prom = next(d for d in rendered["kube-prometheus-stack"] if d["kind"] == "Prometheus")["spec"]
+    if (prom["retention"], prom["retentionSize"]) != ("3d", "2GB"): bad.append("Prometheus retention is not 3d / 2GB")
+    loki = next(yaml.safe_load(d["data"]["config.yaml"]) for d in rendered["loki"] if d["kind"] == "ConfigMap" and "config.yaml" in d.get("data", {}))
+    if loki["limits_config"]["retention_period"] != "72h" or not loki["compactor"]["retention_enabled"]: bad.append("Loki does not delete after 72h")
+    tempo = next(yaml.safe_load(d["data"]["tempo.yaml"]) for d in rendered["tempo"] if d["kind"] == "ConfigMap" and "tempo.yaml" in d.get("data", {}))
+    if tempo["backend_worker"]["compaction"]["block_retention"] != "72h": bad.append("Tempo block retention is not 72h")
+    grafana = [c for d in rendered["kube-prometheus-stack"] if d["kind"] == "Deployment" and d["metadata"]["name"].endswith("grafana")
+               for c in d["spec"]["template"]["spec"]["containers"]]
+    refs = {e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") for c in grafana for e in c.get("env", [])}
+    if "grafana-admin" not in refs: bad.append("Grafana admin does not come from Secret grafana-admin")
+    services = {(d["metadata"]["name"], p["port"]) for d in everything if d["kind"] == "Service" for p in d["spec"]["ports"]}
+    for need in (("opentelemetry-collector", 4318), ("loki", 3100), ("tempo", 3200), ("tempo", 4317)):
+        if need not in services: bad.append(f"no Service {need[0]} with port {need[1]}")
+    # What would run, printed for the reader of the log and compared with oci-k3d-runtime.md section 5. A values key
+    # that a chart does not know is ignored silently, so the sizes are read back from the render.
+    sizes = {}
+    def record(chart, name, c):
+        r = c.get("resources") or {}
+        sizes[f"{chart}/{name}"] = (r.get("requests", {}).get("cpu"), r.get("requests", {}).get("memory"), r.get("limits", {}).get("memory"))
+    for chart, docs in rendered.items():
+        for d in docs:
+            kind, name = d["kind"], d["metadata"]["name"]
+            if kind in ("Deployment", "StatefulSet", "DaemonSet"):
+                pod = d["spec"]["template"]["spec"]
+                for c in pod["containers"]:
+                    record(chart, f"{name}/{c['name']}", c)
+                    if any(p.get("hostPort") for p in c.get("ports", [])) and not pod.get("hostNetwork"):
+                        bad.append(f"{chart}: {name} opens a host port")
+                claims = [(t["metadata"]["name"], t["spec"].get("storageClassName"), t["spec"]["resources"]["requests"]["storage"])
+                          for t in d["spec"].get("volumeClaimTemplates", [])]
+                print(f"  {chart}: {kind} {name} replicas={d['spec'].get('replicas', '-')} claims={claims}")
+            elif kind == "PersistentVolumeClaim":
+                print(f"  {chart}: claim {name} {d['spec'].get('storageClassName')} {d['spec']['resources']['requests']['storage']}")
+            elif kind in ("Prometheus", "Alertmanager"):
+                record(chart, kind, d["spec"])
+                print(f"  {chart}: {kind} {name} storage={d['spec'].get('storage')}")
+            elif kind == "ServiceMonitor" and chart != "kube-prometheus-stack":
+                print(f"  {chart}: ServiceMonitor {name}")
+    for name, value in sorted(sizes.items()):
+        print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
+    expected = {"/Prometheus": ("100m", "768Mi", "896Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
+                "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "256Mi", "512Mi"),
+                "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "128Mi", "224Mi"),
+                "/grafana-sc-dashboard": ("10m", "64Mi", "96Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
+                "/node-exporter": ("10m", "32Mi", "64Mi")}
+    for suffix, want in expected.items():
+        found = [v for k, v in sizes.items() if k.endswith(suffix)]
+        if found != [want]: bad.append(f"size of {suffix[1:]}: rendered {found}, expected {want}")
+    relay = next(yaml.safe_load(d["data"]["relay"]) for d in rendered["opentelemetry-collector"] if d["kind"] == "ConfigMap")
+    print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
+    # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
+    config = yaml.safe_load(open("envs/oci/addons/opentelemetry-collector.yaml"))["config"]
+    literal = r'"((?:\\.|[^"\\])*)"'
+    rules = []
+    for statement in config["processors"]["transform/redact"]["log_statements"]:
+        m = re.match(r"replace_pattern\(log\.body, " + literal + ", " + literal + r"\)", statement)
+        if m: rules.append(tuple(json.loads(f'"{g}"') for g in m.groups()))
+    sample = ('{"ts":"2026-01-02T03:04:05.123456789Z","nationalId":"001099012345","password":"Sup3r\\"secret",'
+              '"msg":"id 001099012345 old 012345678 card HS4010123456789 mail a.b@example.org tel +84 912 345 678"}')
+    masked = sample
+    for pattern, replacement in rules:
+        masked = re.sub(pattern, lambda _: replacement, masked)
+    for secret in ("001099012345", "012345678 ", "HS4010123456789", "a.b@example.org", "912 345 678", "Sup3r", "secret\""):
+        if secret in masked: bad.append(f"redaction leaves {secret!r} in the log line")
+    if "2026-01-02T03:04:05.123456789Z" not in masked: bad.append("redaction damages the timestamp")
+    logs = next(yaml.safe_load(d["data"]["relay"]) for d in rendered["opentelemetry-collector"] if d["kind"] == "ConfigMap")["service"]["pipelines"]
+    if "file_log" not in str(logs["logs"]["receivers"]) and "filelog" not in str(logs["logs"]["receivers"]): bad.append("pod log files are not collected")
+    for signal in ("logs", "traces"):
+        if "transform/redact" not in logs[signal]["processors"]: bad.append(f"{signal} pipeline does not redact")
+print("  " + ("\n  ".join(bad) if bad else "ok: 4 charts rendered; retention 3 days; Grafana admin from a Secret; redaction masks the synthetic values"))
+sys.exit(1 if bad else 0)
+PY
+
 echo "== 3b. Retraining cannot overlap (rendered CronJob)"
 python3 -I - "$OUT" <<'PY' || fail=1
 import glob, sys, yaml

@@ -1,0 +1,89 @@
+# OpenTelemetry Collector on the OCI VM (GOP-06, OBS-05): pod log files and OTLP in; Prometheus, Loki and Tempo out.
+# Self-contained: the Azure values in platform/addons/opentelemetry-collector are not loaded here.
+# Redaction is the SECOND net (NFR-O4): services must not log PII (OBS-04). Names and free text are not caught.
+mode: daemonset
+image: { repository: otel/opentelemetry-collector-contrib }
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 256Mi }
+# Same address as uat/prod: opentelemetry-collector.observability:4318 (envs/services-common.yaml).
+service: { enabled: true }
+ports:
+  otlp: { hostPort: 0 }
+  otlp-http: { hostPort: 0 }
+  jaeger-compact: { enabled: false }
+  jaeger-thrift: { enabled: false }
+  jaeger-grpc: { enabled: false }
+  zipkin: { enabled: false }
+  metrics: { enabled: true }
+# ShpTelemetryTargetDown watches this target.
+serviceMonitor:
+  enabled: true
+presets:
+  logsCollection:
+    enabled: true
+    includeCollectorLogs: false
+    storeCheckpoints: true
+# /var/log/pods is readable by root only. No capability, no writable root filesystem.
+securityContext:
+  runAsUser: 0
+  runAsGroup: 0
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: { endpoint: "0.0.0.0:4318" }
+  processors:
+    memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
+    batch: {}
+    # 1. Drop attributes with a sensitive key. 2. Mask patterns (the same as the services' PiiMaskingConverter, without
+    # UUIDs and dates, which would destroy record ids and timestamps in the log line).
+    transform/redact:
+      error_mode: ignore
+      log_statements:
+        - 'delete_matching_keys(log.attributes, "(?i)(^|[._-])(password|passwd|secret|token|authorization|cookie|national_?id|cccd|cmnd|bhyt|insurance_?number|phone|email|full_?name|patient_?name|date_?of_?birth|dob|home_?address|diagnosis)$")'
+        - 'delete_matching_keys(log.body, "(?i)(^|[._-])(password|passwd|secret|token|authorization|cookie|national_?id|cccd|cmnd|bhyt|insurance_?number|phone|email|full_?name|patient_?name|date_?of_?birth|dob|home_?address|diagnosis)$") where IsMap(log.body)'
+        - 'replace_pattern(log.body, "(?i)\"(password|passwd|secret|token|access_?token|refresh_?token|authorization|cookie|national_?id|cccd|cmnd|bhyt|phone|email|full_?name|patient_?name|date_?of_?birth|dob|address|diagnosis)\"\\s*:\\s*\"(\\\\.|[^\"\\\\])*\"", "\"redacted\":\"[REDACTED]\"") where IsString(log.body)'
+        - 'replace_pattern(log.body, "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]") where IsString(log.body)'
+        - 'replace_pattern(log.body, "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]") where IsString(log.body)'
+        - 'replace_pattern(log.body, "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]") where IsString(log.body)'
+        - 'replace_all_patterns(log.attributes, "value", "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]")'
+        - 'replace_all_patterns(log.attributes, "value", "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]")'
+        - 'replace_all_patterns(log.attributes, "value", "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]")'
+      trace_statements:
+        - 'delete_matching_keys(span.attributes, "(?i)(^|[._-])(password|passwd|secret|token|authorization|cookie|national_?id|cccd|cmnd|bhyt|insurance_?number|phone|email|full_?name|patient_?name|date_?of_?birth|dob|home_?address|diagnosis)$")'
+        - 'replace_all_patterns(span.attributes, "value", "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]")'
+        - 'replace_all_patterns(span.attributes, "value", "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]")'
+        - 'replace_all_patterns(span.attributes, "value", "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]")'
+        - 'delete_matching_keys(spanevent.attributes, "(?i)(^|[._-])(password|passwd|secret|token|authorization|cookie|national_?id|cccd|cmnd|bhyt|insurance_?number|phone|email|full_?name|patient_?name|date_?of_?birth|dob|home_?address|diagnosis)$")'
+        - 'replace_all_patterns(spanevent.attributes, "value", "\\b[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\\b", "[REDACTED]")'
+        - 'replace_all_patterns(spanevent.attributes, "value", "\\b([A-Z]{2}\\d{13}|\\d{12}|\\d{9})\\b", "[REDACTED]")'
+        - 'replace_all_patterns(spanevent.attributes, "value", "(\\+84|\\b84|\\b0)([ .-]?\\d){9}\\b", "[REDACTED]")'
+  exporters:
+    prometheusremotewrite:
+      endpoint: http://prometheus.monitoring:9090/api/v1/write
+    otlphttp/loki:
+      endpoint: http://loki.observability:3100/otlp
+    otlp/tempo:
+      endpoint: tempo.observability:4317
+      tls: { insecure: true }
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/redact, batch]
+        exporters: [otlp/tempo]
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [prometheusremotewrite]
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/redact, batch]
+        exporters: [otlphttp/loki]
