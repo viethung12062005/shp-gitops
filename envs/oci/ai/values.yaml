@@ -1,30 +1,77 @@
-# ai on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+# ai on OCI. No Application until image.digest is set. Data settings: GOP-13.
 image:
   repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
   digest: ""
 env:
   OTEL_SERVICE_NAME: ai
+  SPRING_DATA_MONGODB_HOST: mongodb-0.mongodb.data.svc.cluster.local
+  SPRING_DATA_MONGODB_PORT: "27017"
+  SPRING_DATA_MONGODB_USERNAME: root
+  SPRING_DATA_MONGODB_AUTHENTICATION_DATABASE: admin
+  SPRING_DATA_MONGODB_REPLICA_SET_NAME: rs0
+  SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
+  SPRING_DATA_REDIS_PORT: "6379"
+  BLOB_STORE_PROVIDER: s3
+  BLOB_STORE_S3_ENDPOINT: ""        # FILL IN: https://<oci-namespace>.compat.objectstorage.<region>.oraclecloud.com
+  BLOB_STORE_S3_REGION: ""          # FILL IN: for example ap-singapore-1
+  BLOB_STORE_BUCKET: kb             # private bucket
 resources:
   requests: { cpu: 100m, memory: 512Mi }
   limits: { memory: 768Mi }
+# Secrets from External Secrets (shp-secrets); never a value in this file.
+secretEnv:
+  - { name: SPRING_DATA_MONGODB_PASSWORD, secretName: shp-mongodb, key: mongodb-password }
+  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
+  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
+  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
+  - { name: BLOB_STORE_S3_ACCESS_KEY, secretName: shp-object-storage, key: s3-access-key }
+  - { name: BLOB_STORE_S3_SECRET_KEY, secretName: shp-object-storage, key: s3-secret-key }
+  - { name: LLM_API_KEY, secretName: shp-llm-credentials, key: llm-api-key }
+  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ai }
 networkPolicy:
   enabled: true
   ingressFrom:
     - podSelector: {}
-  # Helm REPLACES the shared egress list: repeat it and add HTTPS to the Internet (LLM providers), never the metadata address.
+  # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
       ports:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
+    # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
+    # Keycloak: token signing keys (JWKS) only.
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
       ports:
         - { port: 8080, protocol: TCP }
+    # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports:
+        - { port: 4318, protocol: TCP }
+    # MongoDB (replica set rs0, single member)
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+      ports:
+        - { port: 27017, protocol: TCP }
+    # Redis
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+      ports:
+        - { port: 6379, protocol: TCP }
+    # RabbitMQ
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+      ports:
+        - { port: 5672, protocol: TCP }
+    # HTTPS to the Internet (OCI Object Storage / LLM provider): never private ranges nor the metadata address.
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] }
       ports:
         - { port: 443, protocol: TCP }

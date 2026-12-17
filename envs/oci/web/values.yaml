@@ -15,9 +15,16 @@ configFiles:
   - path: /usr/share/nginx/html/config.json
     content: |
       {"authMode": "oidc", "authority": "", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
-networkPolicy:
-  ingressFrom:
-    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
 resources:
   requests: { cpu: 10m, memory: 32Mi }
   limits: { memory: 64Mi }
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
+  # Static files only: DNS and nothing else.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }

@@ -62,6 +62,9 @@ externalSecrets:
   - name: shp-scheduling-db
     namespace: shp-apps
     data: { db-password: scheduling-db-password }        # same Vault secret as the scheduling database (shp-data)
+  - name: shp-mongodb                     # MongoDB sign-in of clinical, document, notification, audit and ai (GOP-13)
+    namespace: shp-apps
+    data: { mongodb-password: mongodb-root-password }     # same Vault secret as the database (shp-data); TODO: per-service users
   - name: shp-redis
     namespace: shp-apps
     data: { redis-password: redis-password }

@@ -1,4 +1,4 @@
-# ml on OCI. No Application until image.digest is set. Data settings come with GOP-13. No canary yet: the single node
+# ml on OCI. No Application until image.digest is set. Data settings: GOP-13. No canary yet: the single node
 # has no room reserved for a second ml pod (docs/04-devops/oci-k3d-runtime.md section 5).
 image:
   repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
@@ -8,3 +8,38 @@ env:
 resources:
   requests: { cpu: 50m, memory: 512Mi }
   limits: { memory: 768Mi }
+# Secrets from External Secrets (shp-secrets); never a value in this file.
+secretEnv:
+  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
+  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
+  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ml }
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector: {}
+  # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    # Same namespace: gateway -> service and /internal calls.
+    - to:
+        - podSelector: {}
+    # Keycloak: token signing keys (JWKS) only.
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+      ports:
+        - { port: 8080, protocol: TCP }
+    # OpenTelemetry Collector (OTLP/HTTP).
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports:
+        - { port: 4318, protocol: TCP }
+    # RabbitMQ
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+      ports:
+        - { port: 5672, protocol: TCP }
