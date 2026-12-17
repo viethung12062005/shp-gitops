@@ -62,9 +62,21 @@ externalSecrets:
   - name: shp-scheduling-db
     namespace: shp-apps
     data: { db-password: scheduling-db-password }        # same Vault secret as the scheduling database (shp-data)
-  - name: shp-mongodb                     # MongoDB sign-in of clinical, document, notification, audit and ai (GOP-13)
+  - name: shp-mongodb                     # MongoDB sign-in of ai (GOP-13)
     namespace: shp-apps
     data: { mongodb-password: mongodb-root-password }     # same Vault secret as the database (shp-data); TODO: per-service users
+  - name: shp-clinical-db
+    namespace: shp-apps
+    data: { mongodb-uri: clinical-mongodb-uri }               # full MongoDB connection URI read as SPRING_MONGODB_URI
+  - name: shp-audit-db
+    namespace: shp-apps
+    data: { mongodb-uri: audit-mongodb-uri }               # full MongoDB connection URI read as SPRING_MONGODB_URI
+  - name: shp-document-db
+    namespace: shp-apps
+    data: { mongodb-uri: document-mongodb-uri }               # full MongoDB connection URI read as SPRING_MONGODB_URI
+  - name: shp-notification-db
+    namespace: shp-apps
+    data: { mongodb-uri: notification-mongodb-uri }               # full MongoDB connection URI read as SPRING_MONGODB_URI
   - name: shp-redis
     namespace: shp-apps
     data: { redis-password: redis-password }

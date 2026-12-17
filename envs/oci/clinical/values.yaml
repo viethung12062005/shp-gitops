@@ -4,11 +4,6 @@ image:
   digest: ""
 env:
   OTEL_SERVICE_NAME: clinical
-  SPRING_DATA_MONGODB_HOST: mongodb-0.mongodb.data.svc.cluster.local
-  SPRING_DATA_MONGODB_PORT: "27017"
-  SPRING_DATA_MONGODB_USERNAME: root
-  SPRING_DATA_MONGODB_AUTHENTICATION_DATABASE: admin
-  SPRING_DATA_MONGODB_REPLICA_SET_NAME: rs0
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
@@ -16,7 +11,7 @@ resources:
   limits: { memory: 640Mi }
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_DATA_MONGODB_PASSWORD, secretName: shp-mongodb, key: mongodb-password }
+  - { name: SPRING_MONGODB_URI, secretName: shp-clinical-db, key: mongodb-uri }
   - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
   - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
   - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }

@@ -803,6 +803,16 @@ secrets = {d["metadata"]["name"]: {i["secretKey"] for i in d["spec"]["data"]} fo
            if d["kind"] == "ExternalSecret" and d["metadata"]["namespace"] == "shp-apps"}
 PRIVATE = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
 used = 0
+# Env names that hold a credential; a non-secret setting such as TOKEN_ENDPOINT or TOKEN_URL is not one
+CRED_WORDS = ("PASSWORD", "PASSWD", "SECRET", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "ACCESS_TOKEN", "AUTH_TOKEN", "CONNECTION_STRING")
+def is_credential(var, value):
+    n = var.upper()
+    if not value: return False
+    if any(w in n for w in CRED_WORDS) or n.endswith("_KEY") or n.endswith("_TOKEN") or n == "TOKEN": return True
+    if n.endswith("_URI") or n.endswith("_URL"): return "@" in str(value)   # a URI that embeds user:password@
+    return False
+flows = {"audit": ("azurite", 10000), "scheduling": ("postgresql-scheduling", 5432), "notification": ("smtp", 1587)}
+found = set()
 for name in names:
     path = f"{out}/oci-svc-{name}.yaml"
     if not os.path.exists(path): bad.append(f"{name}: not rendered by step 3g"); continue
@@ -821,7 +831,7 @@ for name in names:
                     used += 1
                     if ref["name"] not in secrets: bad.append(f"{name}: {e['name']} reads Secret {ref['name']}, which shp-secrets does not create in shp-apps")
                     elif ref["key"] not in secrets[ref["name"]]: bad.append(f"{name}: {e['name']} reads key {ref['key']} that Secret {ref['name']} does not have")
-                elif any(w in e["name"].upper() for w in ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY", "_KEY")) and e.get("value"):
+                elif is_credential(e["name"], e.get("value")):
                     bad.append(f"{name}: {e['name']} carries a plaintext value")
         if any("csi" in v for v in pod.get("volumes", [])): bad.append(f"{name}: mounts a CSI volume")
     # Egress: per flow, no catch-all, azurite only for audit
@@ -841,9 +851,13 @@ for name in names:
                 if (label == "azurite" or 10000 in ports) and name != "audit": bad.append(f"{name}: egress to azurite")
                 if label == "postgresql-scheduling" and name != "scheduling": bad.append(f"{name}: egress to the scheduling database")
                 if label == "smtp" and name != "notification": bad.append(f"{name}: egress to smtp")
+                for svc, (lbl, port) in flows.items():
+                    if name == svc and (label == lbl or port in ports): found.add(svc)
     eg = next((d for d in docs if d["kind"] == "NetworkPolicy"), None)
     if eg is None or not eg["spec"].get("egress"): bad.append(f"{name}: no egress allowlist")
-if "audit" in names and "azurite" not in open(f"{out}/oci-svc-audit.yaml").read(): bad.append("audit has no azurite egress")
+# Required restricted flows: checked after every service was read
+for svc, (lbl, port) in flows.items():
+    if svc in names and svc not in found: bad.append(f"{svc}: no egress to {lbl} (port {port})")
 print("  " + ("\n  ".join(bad) if bad else f"ok: {len(names)} OCI services render; {used} secretEnv references exist in shp-apps; no Azure identity, CSI or JDBC plugin; no plaintext secret; no catch-all egress; azurite only for audit"))
 sys.exit(1 if bad else 0)
 PY
