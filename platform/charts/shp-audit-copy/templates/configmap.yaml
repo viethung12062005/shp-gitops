@@ -1,0 +1,11 @@
+{{- if include "shp-audit-copy.configured" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-copy-script
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-audit-copy.labels" . | nindent 4 }}
+data:
+  copy-audit.sh: |
+{{ .Files.Get "files/copy-audit.sh" | indent 4 }}
+{{- end }}

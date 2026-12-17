@@ -53,6 +53,17 @@ done
 for only in 0 1 2; do   # one set, two empty
   if helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
 done
+# GOP-19: render empty and configured audit-copy charts and reject partial configuration.
+AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy -f envs/oci/audit-copy.yaml)
+AUDIT_FIELDS=(s3.endpoint=https://s3.example.org s3.bucket=audit s3.region=example-1 image.repository=example.org/audit-copy image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+helm template "${AUDIT_COPY[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
+audit_sets=(); for field in "${AUDIT_FIELDS[@]}"; do audit_sets+=(--set "$field"); done
+helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" > "$OUT/audit-copy-oci.yaml" || { echo "  audit-copy full render failed"; fail=1; }
+for missing in 0 1 2 3 4; do
+  sets=(); for i in 0 1 2 3 4; do [ "$i" = "$missing" ] || sets+=(--set "${AUDIT_FIELDS[$i]}"); done
+  if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with a missing field"; fail=1; fi
+done
+if helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
 helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
@@ -94,7 +105,11 @@ for c in containers:
         if any(s in e['name'] for s in ('PASSWORD', 'PASS', 'KEY')) and 'valueFrom' not in e: errors.append('literal credential in ' + c['name'])
 policy = next(x for x in resources if x['kind'] == 'NetworkPolicy' and x['metadata']['name'] == 'brokers-azurite')
 peers = [p for rule in policy['spec']['ingress'] for p in rule['from']]
-if peers != [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'shp-apps'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit'}}}]: errors.append('azurite ingress is not restricted to audit')
+expected_peers = [
+    {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'shp-apps'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit'}}},
+    {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'data'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit-immutable-copy'}}},
+]
+if peers != expected_peers or len(policy['spec']['ingress']) != 1 or policy['spec']['ingress'][0].get('ports') != [{'protocol': 'TCP', 'port': 10000}]: errors.append('azurite ingress is not restricted to audit and audit-immutable-copy on TCP 10000')
 config = next(x for x in resources if x['kind'] == 'ConfigMap' and x['metadata']['name'] == 'rabbitmq-config')
 definitions = json.loads(config['data']['definitions.json'])
 if 'shp-events' not in {x['name'] for x in definitions['exchanges']}: errors.append('missing topic exchange')
@@ -862,6 +877,43 @@ for svc, (lbl, port) in flows.items():
 print("  " + ("\n  ".join(bad) if bad else f"ok: {len(names)} OCI services render; {used} secretEnv references exist in shp-apps; no Azure identity, CSI or JDBC plugin; no plaintext secret; no catch-all egress; azurite only for audit"))
 sys.exit(1 if bad else 0)
 PY
+
+echo "== 3k. Immutable audit copy (GOP-19)"
+shellcheck platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
+bash -n platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
+python3 -I - "$OUT" <<'PY_AUDIT' || fail=1
+import os, re, sys, yaml
+out = sys.argv[1]
+def load(name):
+    with open(os.path.join(out, name)) as f: return [d for d in yaml.safe_load_all(f) if d]
+bad = []
+if load("audit-copy-oci-empty.yaml"): bad.append("empty configuration must render no objects")
+docs = load("audit-copy-oci.yaml")
+def one(kind):
+    items = [d for d in docs if d.get("kind") == kind]
+    if len(items) != 1: raise ValueError(f"expected one {kind}")
+    return items[0]
+try:
+    job = one("CronJob")["spec"]
+    if job.get("schedule") != "*/10 * * * *" or job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect schedule or concurrency")
+    pod = job["jobTemplate"]["spec"]["template"]["spec"]
+    sec = pod["securityContext"]
+    if sec.get("runAsNonRoot") is not True or not sec.get("runAsUser") or sec.get("seccompProfile", {}).get("type") != "RuntimeDefault": bad.append("pod security context is not restricted")
+    for c in pod["containers"]:
+        cs = c.get("securityContext", {})
+        if not re.search(r"@sha256:[a-f0-9]{64}$", c["image"]) or cs.get("allowPrivilegeEscalation") is not False or cs.get("readOnlyRootFilesystem") is not True or "ALL" not in cs.get("capabilities", {}).get("drop", []): bad.append("container image or security context invalid")
+    if one("ExternalSecret")["spec"]["secretStoreRef"] != {"kind": "ClusterSecretStore", "name": "oci-vault"}: bad.append("wrong secret store")
+    policy = one("NetworkPolicy")["spec"]
+    expected = [
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "data"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "azurite"}}}], "ports": [{"protocol": "TCP", "port": 10000}]},
+        {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"protocol": "TCP", "port": 443}]},
+    ]
+    if policy.get("podSelector", {}).get("matchLabels") != {"app.kubernetes.io/name": "audit-immutable-copy"} or policy.get("egress") != expected or policy.get("ingress"): bad.append("network policy differs from the restricted allowlist")
+except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
+print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
+sys.exit(bool(bad))
+PY_AUDIT
 
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)
