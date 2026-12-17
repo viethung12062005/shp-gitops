@@ -1,3 +1,4 @@
+{{- if .Values.smtp.relayHost }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -10,7 +11,7 @@ spec:
   selector:
     app.kubernetes.io/name: smtp
   ports:
-    - { name: smtp, port: 587, targetPort: 25 }
+    - { name: smtp, port: 587, targetPort: 1587 }
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -27,6 +28,37 @@ spec:
     - secretKey: password
       remoteRef: { key: smtp-relay-password }
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smtp-config
+  namespace: {{ .Values.namespace }}
+data:
+  maddy.conf: |
+    state_dir /tmp/maddy/state
+    runtime_dir /tmp/maddy/run
+    hostname smtp.{{ .Values.namespace }}.svc
+    tls off
+
+    # Internal relay: no public ingress; forwards to the upstream relay over STARTTLS with authentication.
+    target.smtp upstream {
+        require_tls yes
+        attempt_starttls yes
+        auth plain {env:SMTP_RELAY_USERNAME} {env:SMTP_RELAY_PASSWORD}
+        targets tcp://{env:SMTP_RELAY_HOST}
+    }
+
+    smtp tcp://0.0.0.0:1587 {
+        source {{ .Values.smtp.allowedSenderDomains | replace "," " " }} {
+            default_destination {
+                deliver_to &upstream
+            }
+        }
+        default_source {
+            reject 501 5.1.8 "Sender domain is not allowed"
+        }
+    }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,18 +73,40 @@ spec:
       labels: { app.kubernetes.io/name: smtp }
     spec:
       automountServiceAccountToken: false
-      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: smtp
-          image: {{ .Values.smtp.image.repository }}@{{ required "smtp.image.digest is required" .Values.smtp.image.digest }}
+          image: {{ .Values.smtp.image.repository }}:{{ .Values.smtp.image.tag }}@{{ required "smtp.image.digest is required" .Values.smtp.image.digest }}
           imagePullPolicy: IfNotPresent
+          args: ["-config", "/etc/maddy/maddy.conf", "run"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
           ports:
-            - { name: smtp, containerPort: 25 }
+            - { name: smtp, containerPort: 1587 }
           env:
-            - name: RELAYHOST_USERNAME
+            - name: SMTP_RELAY_USERNAME
               valueFrom: { secretKeyRef: { name: smtp, key: username } }
-            - name: RELAYHOST_PASSWORD
+            - name: SMTP_RELAY_PASSWORD
               valueFrom: { secretKeyRef: { name: smtp, key: password } }
-            - { name: RELAYHOST, value: {{ required "smtp.relayHost is required" .Values.smtp.relayHost | quote }} }
-            - { name: ALLOWED_SENDER_DOMAINS, value: {{ .Values.smtp.allowedSenderDomains | quote }} }
+            - { name: SMTP_RELAY_HOST, value: {{ .Values.smtp.relayHost | quote }} }
           resources: {{- toYaml .Values.smtp.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/maddy, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap: { name: smtp-config }
+        - name: tmp
+          emptyDir: {}
+{{- end }}

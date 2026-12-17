@@ -6,8 +6,6 @@ metadata:
 data:
   rabbitmq.conf: |
     disk_free_limit.absolute = 1GB
-    definitions.import_backend = local_filesystem
-    definitions.local.path = /etc/rabbitmq/definitions.json
   enabled_plugins: '[rabbitmq_prometheus].'
   definitions.json: |
     {

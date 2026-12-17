@@ -56,6 +56,13 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - sh
+                  - -c
+                  - rabbitmqctl await_startup && rabbitmqctl import_definitions /etc/rabbitmq/definitions.json
           ports:
             - { name: rabbitmq, containerPort: 5672 }
             - { name: metrics, containerPort: 15692 }
