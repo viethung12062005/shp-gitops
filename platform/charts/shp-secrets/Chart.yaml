@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shp-secrets
+description: OCI Vault ClusterSecretStore, ExternalSecrets and metadata-endpoint NetworkPolicies for the OCI k3d VM (GOP-16, ADR-0025).
+type: application
+version: 0.1.0
+appVersion: "0.16.2"   # External Secrets Operator chart version this chart is written for (API external-secrets.io/v1)
