@@ -40,6 +40,38 @@ ZERO_DIGEST="sha256:$(printf '0%.0s' {1..64})"
 helm template "${DATA_OCI[@]}" --set postgresql.image.digest="$ZERO_DIGEST" --set mongodb.image.digest="$ZERO_DIGEST" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
 if helm template "${DATA_OCI[@]}" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
+# GOP-12: OCI brokers, with a non-secret placeholder for the unconfigured relay.
+BROKERS_OCI=(brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml --set smtp.relayHost=smtp.example.org:587)
+helm template "${BROKERS_OCI[@]}" > "$OUT/brokers-oci.yaml" || { echo "  render failed: brokers oci"; fail=1; }
+for component in rabbitmq redis azurite smtp; do
+  if helm template "${BROKERS_OCI[@]}" --set "$component.image.digest=" >/dev/null 2>&1; then
+    echo "  brokers $component renders without an image digest"; fail=1
+  fi
+done
+python3 -I - "$OUT/brokers-oci.yaml" <<'PY_CHECK' || fail=1
+import json, sys, yaml
+resources = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x]
+errors = []
+services = [x for x in resources if x['kind'] == 'Service']
+if len(services) != 4 or any(x['spec'].get('type', 'ClusterIP') != 'ClusterIP' or any('nodePort' in p for p in x['spec']['ports']) for x in services): errors.append('services must be ClusterIP only')
+workloads = [x for x in resources if x['kind'] in ('Deployment', 'StatefulSet')]
+containers = [c for x in workloads for c in x['spec']['template']['spec']['containers']]
+for c in containers:
+    if c['name'] == 'azurite' and '--loose' in c.get('args', []) + c.get('command', []): errors.append('azurite allows loose mode')
+    for e in c.get('env', []):
+        if any(s in e['name'] for s in ('PASSWORD', 'PASS', 'KEY')) and 'valueFrom' not in e: errors.append('literal credential in ' + c['name'])
+policy = next(x for x in resources if x['kind'] == 'NetworkPolicy' and x['metadata']['name'] == 'brokers-azurite')
+peers = [p for rule in policy['spec']['ingress'] for p in rule['from']]
+if peers != [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'shp-apps'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit'}}}]: errors.append('azurite ingress is not restricted to audit')
+config = next(x for x in resources if x['kind'] == 'ConfigMap' and x['metadata']['name'] == 'rabbitmq-config')
+definitions = json.loads(config['data']['definitions.json'])
+if 'shp-events' not in {x['name'] for x in definitions['exchanges']}: errors.append('missing topic exchange')
+queues = {x['name'] for x in definitions['queues']}
+if any('shp-events.' + s + '.dlq' not in queues for s in ('clinical', 'scheduling', 'notification', 'document', 'audit', 'ai')): errors.append('missing DLQ')
+if any(x['kind'] == 'Secret' for x in resources): errors.append('rendered plaintext Secret')
+print('  ' + ('; '.join(errors) if errors else 'brokers security and definitions checks passed'))
+sys.exit(bool(errors))
+PY_CHECK
 for env in uat prod; do
   helm template shp-baseline platform/charts/shp-baseline -f "envs/$env/platform.yaml" \
     --set acrLoginServer=acrshpci.azurecr.io --set gateway.hostname=api.$env.example.org --set gateway.acmeEmail=ci@example.org \
@@ -263,6 +295,7 @@ for f in sorted(glob.glob(f"{out}/oci-*.yaml")):
     if not name.startswith("svc-"): rendered[name] = docs_of(f)
 # Rendered by step 3 from platform/charts/shp-data (GOP-11).
 rendered["data"] = docs_of(f"{out}/data-oci.yaml")
+rendered["brokers"] = docs_of(f"{out}/brokers-oci.yaml")
 
 def millis(value):
     text = str(value or "0")
@@ -298,7 +331,7 @@ if os.path.exists("envs/oci/keycloak.yaml"):
     total["keycloak"] = millis(docs_of("envs/oci/keycloak.yaml")[0]["resources"]["requests"]["cpu"])
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
-print(f"  cpu request total: {sum(total.values())}m (limit 3500m; the broker is not in the repository yet)")
+print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
 if sum(total.values()) > 3500: bad.append("CPU requests exceed 3.5 cores")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: shp-brokers
+description: OCI brokers and audit storage
+type: application
+version: 0.1.0

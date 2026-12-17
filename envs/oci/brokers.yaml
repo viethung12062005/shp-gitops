@@ -1,0 +1,9 @@
+rabbitmq:
+  image: { digest: "sha256:6f6b4a7aa38aa8677569b7f8ada5d36ca1e1472a49d62e5b6ae902d0136aea5a" }
+redis:
+  image: { digest: "sha256:90cac51530a49aaa42eaf65712e84005677a0c44191e721e2de756927031fb9d" }
+azurite:
+  image: { digest: "sha256:9286f77244d1f4cc9c97d1603bfec3f0dae0ead0d777f8f0e853ad8590563e8a" }
+smtp:
+  image: { digest: "sha256:69e8938e30766ea8b9bfe3579c16099b7defc36cab6638d17a20ae88da37f987" }
+  relayHost: "" # FILL IN: OCI Email Delivery SMTP endpoint and port 587
