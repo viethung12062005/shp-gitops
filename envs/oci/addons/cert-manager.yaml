@@ -1,0 +1,9 @@
+# Single node (GOP-14). All of cert-manager: 30m, 128Mi, limit 256Mi.
+replicaCount: 1
+resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 128Mi } }
+webhook:
+  replicaCount: 1
+  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+cainjector:
+  replicaCount: 1
+  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }

@@ -20,6 +20,17 @@ gateway:
   # the source address, Envoy uses the TCP peer). 1 = exactly one Front Door/WAF hop. Set it per environment in
   # envs/<env>/platform.yaml; a wrong (too high) value lets a client spoof the header and dodge the limit.
   xffNumTrustedHops: 0
+  # true: admit the pod of the cert-manager HTTP-01 solver, which runs next to the Gateway in appsNamespace: its image
+  # passes the registry rule, it is exempt from the probe rule, and Envoy may reach it.
+  acmeSolver: false
+  # The only image the registry rule admits for that pod; same version as the cert-manager chart.
+  acmeSolverImage: quay.io/jetstack/cert-manager-acmesolver:v1.21.2
+  # Data plane of the Gateway. Off = Envoy Gateway defaults. On = an EnvoyProxy in envoy-gateway-system with these
+  # replicas and resources, exposed by a LoadBalancer Service (the k3s service load balancer on OCI).
+  envoyProxy:
+    enabled: false
+    replicas: 1
+    resources: {}
   clientTrafficPolicy:
     # Needs the Envoy Gateway CRDs (platform/addons/envoy-gateway, installed by the platform ApplicationSet).
     enabled: true

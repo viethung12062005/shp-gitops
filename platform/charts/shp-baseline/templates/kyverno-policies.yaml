@@ -17,8 +17,10 @@ spec:
         message: "The image must come from {{ .Values.acrLoginServer }}"
         pattern:
           spec:
+            {{- $allowed := printf "%s/*" .Values.acrLoginServer }}
+            {{- if .Values.gateway.acmeSolver }}{{ $allowed = printf "%s | %s" $allowed .Values.gateway.acmeSolverImage }}{{ end }}
             =(initContainers): [ { image: "{{ .Values.acrLoginServer }}/*" } ]
-            containers: [ { image: "{{ .Values.acrLoginServer }}/*" } ]
+            containers: [ { image: "{{ $allowed }}" } ]
 ---
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -69,14 +71,22 @@ spec:
   rules:
     - name: resources-and-probes
       match: { any: [ { resources: { kinds: [Pod], namespaces: [{{ $ns }}] } } ] }
-      {{- with $p.probeExemptApps }}
-      # Batch pods (no port to probe): only the named apps skip this rule; the image, signature and :latest policies still apply.
+      {{- if or $p.probeExemptApps .Values.gateway.acmeSolver }}
+      # Pods with no port to probe (named batch apps, the ACME solver): they skip only this rule; the image, signature
+      # and :latest policies still apply.
       exclude:
         any:
+          {{- with $p.probeExemptApps }}
           - resources:
               selector:
                 matchExpressions:
                   - { key: app.kubernetes.io/name, operator: In, values: [{{ join ", " . }}] }
+          {{- end }}
+          {{- if .Values.gateway.acmeSolver }}
+          - resources:
+              selector:
+                matchLabels: { acme.cert-manager.io/http01-solver: "true" }
+          {{- end }}
       {{- end }}
       validate:
         message: "The container must set cpu and memory requests, a memory limit, a readinessProbe and a livenessProbe"

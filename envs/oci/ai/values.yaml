@@ -1,0 +1,30 @@
+# ai on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+image:
+  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  digest: ""
+env:
+  OTEL_SERVICE_NAME: ai
+resources:
+  requests: { cpu: 100m, memory: 512Mi }
+  limits: { memory: 768Mi }
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector: {}
+  # Helm REPLACES the shared egress list: repeat it and add HTTPS to the Internet (LLM providers), never the metadata address.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+      ports:
+        - { port: 8080, protocol: TCP }
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] }
+      ports:
+        - { port: 443, protocol: TCP }

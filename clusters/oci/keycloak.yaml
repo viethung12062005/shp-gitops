@@ -5,6 +5,8 @@ kind: AppProject
 metadata:
   name: keycloak
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"   # before the Application that names it (see projects.yaml)
 spec:
   description: Identity provider of the OCI cluster (SA)
   sourceRepos:
@@ -21,7 +23,7 @@ metadata:
   name: keycloak
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: "0"   # last wave: nothing waits for Keycloak while its database and Secret are missing
 spec:
   project: keycloak
   source:

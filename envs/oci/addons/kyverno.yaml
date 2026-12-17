@@ -1,0 +1,6 @@
+# Single node (GOP-14). All of Kyverno: 100m, 384Mi, limit 512Mi.
+admissionController:
+  replicas: 1
+  container: { resources: { requests: { cpu: 60m, memory: 256Mi }, limits: { memory: 320Mi } } }
+backgroundController: { replicas: 1, resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 96Mi } } }
+reportsController: { replicas: 1, resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 96Mi } } }

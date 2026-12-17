@@ -1,0 +1,21 @@
+# Root Application (app-of-apps) of the single OCI k3d cluster (GOP-17, ADR-0021). Applied by hand exactly once, after
+# Argo CD is installed with bootstrap/argocd-values-oci.yaml (README, "Argo CD on the OCI VM"). The repository is public,
+# so Argo CD needs no repository credential.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-oci
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: clusters/oci
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 10, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }

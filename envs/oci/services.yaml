@@ -1,0 +1,10 @@
+# Values shared by every service on the single OCI k3d VM (GOP-14). FILL IN the empty field (not a secret).
+env:
+  OIDC_AUTHORITY: ""        # FILL IN: https://<gateway.hostname>/idp/realms/shp
+  OIDC_AUDIENCE: shp-api
+  SHP_REQUIRE_MFA_FOR_STAFF: "true"
+replicaCount: 1
+pdb:
+  enabled: false
+topologySpread:
+  enabled: false

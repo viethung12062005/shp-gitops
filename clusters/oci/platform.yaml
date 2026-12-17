@@ -1,0 +1,69 @@
+# Platform add-ons of the OCI cluster (GOP-14, GOP-17), chart versions pinned. Values: platform/addons/<name>/values.yaml,
+# then the single-node overrides in envs/oci/addons/<name>.yaml. Prometheus and the OpenTelemetry Collector are in
+# observability.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - { name: cert-manager, repoURL: "https://charts.jetstack.io", chart: cert-manager, version: "v1.21.2", namespace: cert-manager }
+          - { name: kyverno, repoURL: "https://kyverno.github.io/kyverno", chart: kyverno, version: "3.9.1", namespace: kyverno }
+          - { name: argo-rollouts, repoURL: "https://argoproj.github.io/argo-helm", chart: argo-rollouts, version: "2.43.7", namespace: argo-rollouts }
+          - { name: keda, repoURL: "https://kedacore.github.io/charts", chart: keda, version: "2.20.2", namespace: keda }
+          - { name: envoy-gateway, repoURL: "docker.io/envoyproxy", chart: gateway-helm, version: "1.9.3", namespace: envoy-gateway-system }
+  template:
+    metadata:
+      name: "{{ .name }}"
+    spec:
+      project: platform
+      sources:
+        - repoURL: "{{ .repoURL }}"
+          chart: "{{ .chart }}"
+          targetRevision: "{{ .version }}"
+          helm:
+            releaseName: "{{ .name }}"
+            valueFiles:
+              - $values/platform/addons/{{ .name }}/values.yaml
+              - $values/envs/oci/addons/{{ .name }}.yaml
+        - repoURL: https://github.com/viethung12062005/shp-gitops.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .namespace }}"
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true]
+        retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+---
+# Cluster foundation: namespace (PSA restricted), default-deny NetworkPolicy, Kyverno policies, Gateway behind the k3s
+# service load balancer, TLS.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shp-baseline
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-baseline
+    helm:
+      valueFiles: [../../../envs/oci/platform.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shp-apps
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 20, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }   # wait for the add-on CRDs

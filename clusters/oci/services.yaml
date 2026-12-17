@@ -1,0 +1,46 @@
+# One Application per service that has envs/oci/<service>/values.yaml AND an image.digest. A service without a digest gets
+# no Application: the microservice chart refuses to render without one.
+# goTemplate is not used, so the post-selector can filter on the flat `image.digest` key.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  generators:
+    - git:
+        repoURL: https://github.com/viethung12062005/shp-gitops.git
+        revision: main
+        files:
+          - path: envs/oci/*/values.yaml
+      selector:
+        matchExpressions:
+          - { key: image.digest, operator: NotIn, values: [""] }
+  template:
+    metadata:
+      name: "{{path.basename}}"
+    spec:
+      project: shp-apps
+      sources:
+        - repoURL: https://github.com/viethung12062005/shp-platform-templates.git
+          targetRevision: v0.1.9
+          path: charts/microservice
+          helm:
+            releaseName: "{{path.basename}}"
+            valueFiles:
+              - $values/envs/services-common.yaml
+              - $values/envs/oci/services.yaml
+              - $values/envs/oci/{{path.basename}}/values.yaml
+            parameters:
+              - { name: fullnameOverride, value: "{{path.basename}}" }
+        - repoURL: https://github.com/viethung12062005/shp-gitops.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: shp-apps
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 3, backoff: { duration: 20s, factor: 2, maxDuration: 3m } }
