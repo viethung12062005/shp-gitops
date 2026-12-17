@@ -847,12 +847,13 @@ for name in names:
                     if ports != [443] or not PRIVATE <= set(block.get("except", [])): bad.append(f"{name}: broad egress {block['cidr']} must be port 443 only with private ranges excluded")
                     if name not in ("document", "ai"): bad.append(f"{name}: Internet egress is only for document and ai")
                 elif block: bad.append(f"{name}: egress to address range {block['cidr']}")
-                label = peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
+                ns = (peer.get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name")
+                label = (peer.get("podSelector") or {}).get("matchLabels", {}).get("app.kubernetes.io/name")
                 if (label == "azurite" or 10000 in ports) and name != "audit": bad.append(f"{name}: egress to azurite")
                 if label == "postgresql-scheduling" and name != "scheduling": bad.append(f"{name}: egress to the scheduling database")
                 if label == "smtp" and name != "notification": bad.append(f"{name}: egress to smtp")
                 for svc, (lbl, port) in flows.items():
-                    if name == svc and (label == lbl or port in ports): found.add(svc)
+                    if name == svc and ns == "data" and label == lbl and port in ports: found.add(svc)
     eg = next((d for d in docs if d["kind"] == "NetworkPolicy"), None)
     if eg is None or not eg["spec"].get("egress"): bad.append(f"{name}: no egress allowlist")
 # Required restricted flows: checked after every service was read
