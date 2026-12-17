@@ -112,3 +112,24 @@ resources:
   limits: { memory: 1536Mi }
 jvm:
   heap: "-XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=50"
+
+# IAM-04 / IAM-09: OTP provider calling notification N8/N9
+otp:
+  enabled: false
+  provider: notification
+  notificationBaseUrl: ""
+  tokenUrl: ""
+  clientId: svc-keycloak
+  secretName: keycloak-otp-client
+  secretKey: client-secret
+
+# IAM-05: publish identity events (audit.recorded) to RabbitMQ
+audit:
+  enabled: false
+  namespace: data
+  port: 5672
+  podSelector:
+    app.kubernetes.io/name: rabbitmq
+  secretName: keycloak-audit-rabbit
+  secretKey: uri
+

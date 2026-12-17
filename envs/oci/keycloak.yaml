@@ -45,3 +45,21 @@ resources:                  # oci-k3d-runtime.md section 5
   limits: { memory: 896Mi }
 jvm:                        # same as the image smoke test (tools/identity/smoke-optimized.sh)
   heap: "-XX:MaxRAMPercentage=55 -XX:InitialRAMPercentage=35"
+
+otp:
+  enabled: true
+  provider: notification
+  notificationBaseUrl: http://notification.shp-apps.svc.cluster.local:8080
+  tokenUrl: http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token
+  clientId: svc-keycloak
+  secretName: keycloak-otp-client
+  secretKey: client-secret
+
+audit:
+  enabled: true
+  namespace: data
+  port: 5672
+  podSelector:
+    app.kubernetes.io/name: rabbitmq
+  secretName: keycloak-audit-rabbit
+  secretKey: uri
