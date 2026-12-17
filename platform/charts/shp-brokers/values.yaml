@@ -1,0 +1,20 @@
+namespace: data
+externalSecret:
+  storeRef: { kind: ClusterSecretStore, name: oci-vault }
+  refreshInterval: 1h
+monitoring:
+  serviceMonitor: { enabled: true }
+rabbitmq:
+  image: { repository: docker.io/library/rabbitmq, tag: 4.0.7-management-alpine, digest: "" }
+  resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 768Mi } }
+redis:
+  image: { repository: docker.io/library/redis, tag: 7.4.2-alpine, digest: "" }
+  resources: { requests: { cpu: 30m, memory: 128Mi }, limits: { memory: 256Mi } }
+azurite:
+  image: { repository: mcr.microsoft.com/azure-storage/azurite, tag: 3.33.0, digest: "" }
+  resources: { requests: { cpu: 20m, memory: 128Mi }, limits: { memory: 256Mi } }
+smtp:
+  image: { repository: docker.io/foxcpp/maddy, tag: "0.7.1", digest: "" }
+  relayHost: ""
+  allowedSenderDomains: shp.internal
+  resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 128Mi } }

@@ -1,0 +1,11 @@
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  namespace: {{ .Values.namespace }}
+  labels: { release: kube-prometheus-stack }
+spec:
+  selector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+  endpoints: [{ port: metrics }]
+{{- end }}
