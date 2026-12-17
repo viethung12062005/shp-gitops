@@ -47,7 +47,7 @@ def list_s3_keys(endpoint, bucket):
         for item in listing.get("Contents", []):
             key = item["Key"]
             if not path_pattern.fullmatch(key):
-                raise RuntimeError(f"unexpected object in audit prefix: {key}")
+                raise RuntimeError("unexpected S3 audit object key")
             keys.add(key)
         if not listing.get("IsTruncated"):
             break
@@ -288,10 +288,14 @@ def main():
             if verify_full_enabled:
                 verify_full_bucket(existing_s3_keys, fetch_batch)
                 print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")
+                return
             else:
                 verify_existing_genesis(existing_s3_keys, fetch_batch)
             if os.path.exists(stage_path):
                 os.remove(stage_path)
+        elif verify_full_enabled:
+            print("Full-bucket audit chain verified (0 objects in S3)")
+            return
         blobs = az(account, blob_endpoint, "list", "--container-name", "audit", "--include", "m", "--num-results", "*")
         candidates = [blob for blob in blobs if path_pattern.fullmatch(blob["name"])
                       and blob["name"] not in existing_s3_keys]
