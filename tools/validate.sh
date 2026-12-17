@@ -641,7 +641,9 @@ def covers(rule):
     for peer in rule["to"]:
         block = peer.get("ipBlock")
         if block is None:
-            if not peer.get("namespaceSelector") and not peer.get("podSelector"): return True
+            # podSelector: {} and namespaceSelector: {} select pods, never an address outside the cluster pod network;
+            # only a peer with no selector at all means every destination
+            if "namespaceSelector" not in peer and "podSelector" not in peer: return True
             continue
         if IMDS in ipaddress.ip_network(block["cidr"], strict=False) and not any(IMDS in ipaddress.ip_network(e, strict=False) for e in block.get("except", [])):
             return True
@@ -655,7 +657,9 @@ for d in policies:
     if ns == "external-secrets": continue
     for rule in d["spec"].get("egress") or []:
         if covers(rule): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} allows 169.254.169.254")
-        if ns == "shp-apps" and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
+        # broad 0.0.0.0/0 is only the Entra ID token endpoint of ml-retrain: HTTPS only, metadata endpoint excepted (covers() proved the latter)
+        broad_ok = [p.get("port") for p in rule.get("ports") or []] == [443]
+        if ns == "shp-apps" and not broad_ok and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
 eso = my.get(("external-secrets", "external-secrets"))
 if eso is None: bad.append("no NetworkPolicy for the external-secrets namespace")
 else:

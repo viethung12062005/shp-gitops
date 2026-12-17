@@ -33,7 +33,10 @@ spec:
         - { port: 443, protocol: TCP }
     # Workload Identity token exchange at Microsoft Entra ID (public, 443 only).
     - to:
-        - ipBlock: { cidr: {{ .Values.networkPolicy.entraEgressCidr }} }
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.entraEgressCidr }}
+            # The instance metadata endpoint is never reachable from a workload (ADR-0025).
+            except: [169.254.169.254/32]
       ports:
         - { port: 443, protocol: TCP }
 {{- end }}
