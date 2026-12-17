@@ -581,7 +581,8 @@ of = lambda docs, kind: [d for d in docs if d["kind"] == kind]
 for kind in ("ClusterSecretStore", "ExternalSecret"):
     if of(secrets_empty, kind): bad.append(f"empty oci config renders {kind} objects")
 empty_np = sorted((d["metadata"]["namespace"], d["metadata"]["name"]) for d in of(secrets_empty, "NetworkPolicy"))
-if empty_np != [("external-secrets", "external-secrets")]: bad.append(f"empty oci config must render only the external-secrets NetworkPolicy, got {empty_np}")
+EXPECTED_NP = [("external-secrets", "external-secrets"), ("external-secrets", "external-secrets-controller")]
+if empty_np != EXPECTED_NP: bad.append(f"empty oci config must render only the two external-secrets NetworkPolicies, got {empty_np}")
 
 # 1. The store: instance principal, no credential
 stores = of(secrets, "ClusterSecretStore")
@@ -649,7 +650,9 @@ def covers(rule):
             return True
     return False
 policies = []
-for f in sorted(glob.glob(f"{out}/*.yaml")):          # not out/addons: those charts are third-party and are not workloads of ours
+OCI_FILES = ("secrets-oci*.yaml", "data-oci.yaml", "brokers-oci.yaml", "keycloak-oci.yaml", "baseline-oci.yaml", "oci-*.yaml")
+scanned = sorted({f for pat in OCI_FILES for f in glob.glob(f"{out}/{pat}")})   # OCI renders only (not uat-*, prod-*, ml-retrain-*); not out/addons: third-party charts
+for f in scanned:
     policies += [d for d in load(f) if d["kind"] == "NetworkPolicy"]
 my = {(d["metadata"]["namespace"], d["metadata"]["name"]): d["spec"] for d in of(secrets, "NetworkPolicy")}
 for d in policies:
@@ -659,15 +662,21 @@ for d in policies:
         if covers(rule): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} allows 169.254.169.254")
         # broad 0.0.0.0/0 is only the Entra ID token endpoint of ml-retrain: HTTPS only, metadata endpoint excepted (covers() proved the latter)
         broad_ok = [p.get("port") for p in rule.get("ports") or []] == [443]
-        if ns == "shp-apps" and not broad_ok and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
-eso = my.get(("external-secrets", "external-secrets"))
-if eso is None: bad.append("no NetworkPolicy for the external-secrets namespace")
+        namespace_wide = not (d["spec"].get("podSelector") or {}).get("matchLabels")    # podSelector: {} would override every service allowlist
+        if ns == "shp-apps" and (namespace_wide or not broad_ok) and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
+deny, ctl = my.get(("external-secrets", "external-secrets")), my.get(("external-secrets", "external-secrets-controller"))
+if deny is None: bad.append("no default-deny NetworkPolicy for the external-secrets namespace")
 else:
-    allowing = [r for r in eso["egress"] if covers(r)]
+    if deny["podSelector"] != {} or set(deny["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the external-secrets policy is not a deny-by-default policy for every pod of its namespace")
+    if any(covers(r) for r in deny["egress"]): bad.append("the namespace-wide external-secrets policy allows 169.254.169.254 (only the controller may)")
+if ctl is None: bad.append("no external-secrets-controller NetworkPolicy")
+else:
+    if (ctl["podSelector"] or {}).get("matchLabels") != {"app.kubernetes.io/name": "external-secrets"}: bad.append("the controller policy does not select exactly app.kubernetes.io/name: external-secrets")
+    allowing = [r for r in ctl["egress"] if covers(r)]
     if len(allowing) != 1 or allowing[0]["to"] != [{"ipBlock": {"cidr": "169.254.169.254/32"}}] or [p["port"] for p in allowing[0]["ports"]] != [80]:
-        bad.append("the operator policy does not allow exactly 169.254.169.254/32 on port 80")
-    if eso["podSelector"] != {} or set(eso["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the operator policy is not a deny-by-default policy for every pod of its namespace")
-if sorted(my) != [("external-secrets", "external-secrets")]: bad.append(f"shp-secrets must render only the external-secrets NetworkPolicy, got {sorted(my)}")
+        bad.append("the controller policy does not allow exactly 169.254.169.254/32 on port 80")
+    if not any([p["port"] for p in r.get("ports") or []] == [443] for r in ctl["egress"]): bad.append("the controller policy does not allow OCI Vault HTTPS (443)")
+if sorted(my) != EXPECTED_NP: bad.append(f"shp-secrets must render only the two external-secrets NetworkPolicies, got {sorted(my)}")
 # Namespaces with a default-deny egress policy: it must still select every pod
 for ns in ("data",):
     deny = [d for d in policies if d["metadata"].get("namespace") == ns and d["metadata"]["name"] == "default-deny"]
@@ -686,7 +695,22 @@ for d in load(f"{out}/addons/external-secrets.yaml"):
             bad.append(f"external-secrets: {c['name']} may run as root or escalate")
 if sizing != {"cpu": 30, "request": 96, "limit": 192}: bad.append(f"external-secrets sizing is {sizing}, expected 30m / 96Mi / 192Mi")
 crds = [d for d in load(f"{out}/addons/external-secrets.yaml") if d["kind"] == "CustomResourceDefinition"]
-if not any(d["spec"]["names"]["kind"] == "ClusterSecretStore" for d in crds): bad.append("the operator render has no ClusterSecretStore CRD")
+# 6. CRDs of the rendered chart (0.16.2) serve the API version we render and know the Oracle provider fields
+served = {}
+for d in crds:
+    served[d["spec"]["names"]["kind"]] = {v["name"]: v for v in d["spec"]["versions"] if v.get("served")}
+for kind, docs in (("ClusterSecretStore", stores), ("ExternalSecret", external)):
+    if "v1" not in served.get(kind, {}): bad.append(f"the operator CRD {kind} does not serve external-secrets.io/v1")
+    for d in docs:
+        if d["apiVersion"] != "external-secrets.io/v1": bad.append(f"{kind} {d['metadata']['name']} uses apiVersion {d['apiVersion']}, expected external-secrets.io/v1")
+if "v1" in served.get("ClusterSecretStore", {}):
+    props = served["ClusterSecretStore"]["v1"]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]["provider"]["properties"].get("oracle", {}).get("properties", {})
+    for field in ("vault", "compartment", "region", "principalType"):
+        if field not in props: bad.append(f"the ClusterSecretStore CRD has no spec.provider.oracle.{field}")
+# only the controller Deployment carries the label the controller NetworkPolicy selects (webhook and cert-controller must not get IMDS)
+labelled = sorted(d["metadata"]["name"] for d in load(f"{out}/addons/external-secrets.yaml")
+                  if d["kind"] == "Deployment" and d["spec"]["template"]["metadata"].get("labels", {}).get("app.kubernetes.io/name") == "external-secrets")
+if labelled != ["external-secrets"]: bad.append(f"app.kubernetes.io/name: external-secrets must select only the controller Deployment, got {labelled}")
 print("  " + ("\n  ".join(bad) if bad else f"ok: store oci-vault uses InstancePrincipal; {len(external)} ExternalSecrets of plain Vault references; no overlap with shp-data/shp-keycloak; only the operator may reach 169.254.169.254; operator {sizing}"))
 sys.exit(1 if bad else 0)
 PY

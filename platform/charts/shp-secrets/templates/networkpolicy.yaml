@@ -22,8 +22,6 @@ spec:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $op.metricsFromNamespace }} } }
       ports: [ { port: {{ $op.metricsPort }}, protocol: TCP } ]
   egress:
-    - to: [ { ipBlock: { cidr: {{ $op.imdsCidr }} } } ]      # instance principal: token and certificates from the metadata service
-      ports: [ { port: 80, protocol: TCP } ]
     - to:                                                    # DNS
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
           podSelector: { matchLabels: { k8s-app: kube-dns } }
@@ -36,6 +34,21 @@ spec:
         {{- range $op.apiServer.ports }}
         - { port: {{ . }}, protocol: TCP }
         {{- end }}
+---
+# Controller pod only: the one pod that talks to OCI. This is the only place the metadata endpoint and public HTTPS appear.
+# NetworkPolicies are additive, so this adds to the namespace policy above for the selected pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: external-secrets-controller
+  namespace: {{ $op.namespace }}
+  labels: {{- include "shp-secrets.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: external-secrets } }
+  policyTypes: [Egress]
+  egress:
+    - to: [ { ipBlock: { cidr: {{ $op.imdsCidr }} } } ]      # instance principal: token and certificates from the metadata service
+      ports: [ { port: 80, protocol: TCP } ]
     - to:                                                    # OCI Vault and IAM endpoints (public HTTPS)
         - ipBlock:
             cidr: 0.0.0.0/0
