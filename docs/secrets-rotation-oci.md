@@ -32,15 +32,28 @@ realm is the other half of the pair. Do the Vault change, the Keycloak change an
 
 A single-user swap leaves a gap in which the server and its client disagree. Use two users instead.
 
-1. Create the second role next to the live one, for example `scheduling_b`, with the same grants, and a new password.
-   (`ALTER ROLE ... PASSWORD` on the live user is the one thing not to do.)
-2. Put the new username and password in Vault as new versions of the secrets the clients read. Keep the old user working.
-3. Force-sync (section 1, step 2) and restart the clients (section 1, step 4). They now connect as the new user.
-4. Confirm no session of the old user is left: `SELECT usename, count(*) FROM pg_stat_activity GROUP BY 1;`
-5. Drop the old role. Next rotation, swap the names around (`a` and `b`).
+In this repository, the database **password** is stored in OCI Vault and synced by ESO (`scheduling-db-password` -> `db-password`
+in Secret `shp-scheduling-db`; `keycloak-db-password` -> Secret `keycloak`), while the database **username** is configured in the
+client's GitOps values (`envs/oci/scheduling/values.yaml` `env.SPRING_DATASOURCE_USERNAME` for scheduling; `envs/oci/keycloak.yaml`
+`database.username` for Keycloak). Both must switch together.
 
-MongoDB: the same idea with a second user in `admin`; the replica-set keyfile (`mongodb-keyfile`) changes only in a planned
-maintenance window, because every member must restart with the new file.
+1. Create the second role next to the live one, for example `scheduling_b` (or `keycloak_b`), with the same grants and a new password.
+   (`ALTER ROLE ... PASSWORD` on the live user is the one thing not to do.)
+2. Store the new password in OCI Vault as a new version of the password secret (`scheduling-db-password` for `db-password`, or
+   `keycloak-db-password`). Keep the old role working.
+3. Update the configured database username in the client's GitOps values (`envs/oci/scheduling/values.yaml`
+   `env.SPRING_DATASOURCE_USERNAME` or `envs/oci/keycloak.yaml` `database.username`) and sync via Argo CD.
+4. Force-sync the ExternalSecret (section 1, step 2) so `db-password` updates in the cluster Secret, then restart the clients
+   (section 1, step 4) so pods pick up both the updated username and the new `db-password`.
+5. Verify the new credential pair before retiring the old role: confirm the restarted pods are Ready, health checks pass, and
+   `SELECT usename, count(*) FROM pg_stat_activity GROUP BY 1;` shows active sessions under the new role and zero sessions
+   under the old role.
+6. Drop the old role and disable the previous Vault secret version. Next rotation, swap the names around (`a` and `b`).
+
+MongoDB: the same overlap pattern with a second user in `admin` — update the client's configured username in its
+`envs/oci/<service>/values.yaml` alongside the Vault password secret, verify the new credential pair, and then drop the old user.
+The replica-set keyfile (`mongodb-keyfile`) changes only in a planned maintenance window, because every member must restart with
+the new file.
 
 ## 3. National ID keys (`national-id-enc-key`, `national-id-hash-key`)
 

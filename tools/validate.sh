@@ -28,27 +28,30 @@ for f in clusters/uat/*.yaml; do
 done
 
 echo "== 3. Render + kubeconform"
-# Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; checked again in step 3f.
+# Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; image digest is pinned in envs/oci/keycloak.yaml; checked again in step 3f.
 KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set hostname=shp.example.org
   --set smtp.host=smtp.example.org --set smtp.from=no-reply@example.org --set smtp.user=ci)
-KC_DIGEST="image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000"
-helm template "${KC_OCI[@]}" --set "$KC_DIGEST" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
-if helm template "${KC_OCI[@]}" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
-# In-cluster databases on OCI (GOP-11): dummy digests for what envs/oci/data.yaml leaves empty; checked again in step 3g.
+helm template "${KC_OCI[@]}" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
+if helm template "${KC_OCI[@]}" --set image.digest="" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
+# In-cluster databases on OCI (GOP-11): image digests are pinned in envs/oci/data.yaml; checked again in step 3g.
 DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
-ZERO_DIGEST="sha256:$(printf '0%.0s' {1..64})"
-helm template "${DATA_OCI[@]}" --set postgresql.image.digest="$ZERO_DIGEST" --set mongodb.image.digest="$ZERO_DIGEST" > "$OUT/data-oci.yaml" \
+helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
-if helm template "${DATA_OCI[@]}" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
-# OCI Vault access (GOP-16): dummy OCIDs for what envs/oci/secrets.yaml leaves empty; the chart must refuse each empty one (step 3h).
+if helm template "${DATA_OCI[@]}" --set postgresql.image.digest="" --set mongodb.image.digest="" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
+# OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
+# any partial config must fail (step 3h).
 SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
 SECRETS_DUMMY=(oci.vaultOcid=ocid1.vault.oc1.ap-singapore-1.dummy oci.compartmentOcid=ocid1.compartment.oc1..dummy oci.region=ap-singapore-1)
+helm template "${SECRETS_OCI[@]}" > "$OUT/secrets-oci-empty.yaml" \
+  || { echo "  render failed: secrets oci (all three fields empty)"; fail=1; }
 helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[0]}" --set "${SECRETS_DUMMY[1]}" --set "${SECRETS_DUMMY[2]}" > "$OUT/secrets-oci.yaml" \
-  || { echo "  render failed: secrets oci"; fail=1; }
-if helm template "${SECRETS_OCI[@]}" > /dev/null 2>&1; then echo "  secrets oci renders without the vault, compartment and region"; fail=1; fi
-for missing in 0 1 2; do   # each of vaultOcid, compartmentOcid, region on its own empty
+  || { echo "  render failed: secrets oci (full config)"; fail=1; }
+for missing in 0 1 2; do   # two set, one empty
   sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${SECRETS_DUMMY[$i]}"); done
   if helm template "${SECRETS_OCI[@]}" "${sets[@]}" > /dev/null 2>&1; then echo "  secrets oci renders with ${SECRETS_DUMMY[$missing]%%=*} empty"; fail=1; fi
+done
+for only in 0 1 2; do   # one set, two empty
+  if helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
 done
 for env in uat prod; do
   helm template shp-baseline platform/charts/shp-baseline -f "envs/$env/platform.yaml" \
@@ -517,7 +520,14 @@ IMDS = ipaddress.ip_address("169.254.169.254")
 bad = []
 def load(path): return [d for d in yaml.safe_load_all(open(path)) if d]
 secrets, data, kc = load(f"{out}/secrets-oci.yaml"), load(f"{out}/data-oci.yaml"), load(f"{out}/keycloak-oci.yaml")
+secrets_empty = load(f"{out}/secrets-oci-empty.yaml")
 of = lambda docs, kind: [d for d in docs if d["kind"] == kind]
+
+# 0. Committed envs/oci/secrets.yaml (all three fields empty): only the operator NetworkPolicy renders
+for kind in ("ClusterSecretStore", "ExternalSecret"):
+    if of(secrets_empty, kind): bad.append(f"empty oci config renders {kind} objects")
+empty_np = sorted((d["metadata"]["namespace"], d["metadata"]["name"]) for d in of(secrets_empty, "NetworkPolicy"))
+if empty_np != [("external-secrets", "external-secrets")]: bad.append(f"empty oci config must render only the external-secrets NetworkPolicy, got {empty_np}")
 
 # 1. The store: instance principal, no credential
 stores = of(secrets, "ClusterSecretStore")
@@ -591,6 +601,7 @@ for d in policies:
     if ns == "external-secrets": continue
     for rule in d["spec"].get("egress") or []:
         if covers(rule): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} allows 169.254.169.254")
+        if ns == "shp-apps" and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
 eso = my.get(("external-secrets", "external-secrets"))
 if eso is None: bad.append("no NetworkPolicy for the external-secrets namespace")
 else:
@@ -598,11 +609,7 @@ else:
     if len(allowing) != 1 or allowing[0]["to"] != [{"ipBlock": {"cidr": "169.254.169.254/32"}}] or [p["port"] for p in allowing[0]["ports"]] != [80]:
         bad.append("the operator policy does not allow exactly 169.254.169.254/32 on port 80")
     if eso["podSelector"] != {} or set(eso["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the operator policy is not a deny-by-default policy for every pod of its namespace")
-for ns in ("shp-apps", "monitoring"):
-    guard = my.get((ns, "block-imds-egress"))
-    if guard is None: bad.append(f"no IMDS block policy in {ns}")
-    elif guard["policyTypes"] != ["Egress"] or guard["podSelector"] != {} or guard["egress"] != [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["169.254.169.254/32"]}}]}]:
-        bad.append(f"the IMDS block policy in {ns} is not 'everything except 169.254.169.254/32'")
+if sorted(my) != [("external-secrets", "external-secrets")]: bad.append(f"shp-secrets must render only the external-secrets NetworkPolicy, got {sorted(my)}")
 # Namespaces with a default-deny egress policy: it must still select every pod
 for ns in ("data",):
     deny = [d for d in policies if d["metadata"].get("namespace") == ns and d["metadata"]["name"] == "default-deny"]

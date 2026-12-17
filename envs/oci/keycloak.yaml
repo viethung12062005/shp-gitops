@@ -1,12 +1,12 @@
 # Values of Keycloak (platform/charts/shp-keycloak) on the OCI k3d VM (ADR-0021, ADR-0022, ADR-0025). FILL IN the empty
-# fields before the first sync (none is a secret); the chart refuses to render while one is empty.
+# hostname and smtp fields before the first sync (none is a secret); the chart refuses to render while one is empty.
 replicaCount: 1
 hostname: ""                # public host of the platform (issuer = https://<hostname>/idp/realms/shp)
 
 image:                      # optimized arm64 SHP image (application repo, identity/keycloak/Dockerfile)
   repository: ghcr.io/viethung12062005/shp-keycloak
   tag: "26.8.3"
-  digest: ""                # FILL IN after the image is published (CIT-14)
+  digest: "sha256:37c89b3b6b9b0ba1dff515880dd82b243b7db193e56274a96c3b8551a8da0c78"  # linux/arm64, published (CIT-14)
 start:
   optimized: true
 

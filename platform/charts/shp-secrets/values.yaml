@@ -3,7 +3,7 @@
 # sync, or the ExternalSecrets report SecretSyncedError and the pods wait for their Secret.
 labelPartOf: shp-secrets
 
-oci:                              # FILL IN in envs/oci/secrets.yaml (none is a secret); the chart refuses to render while one is empty
+oci:                              # FILL IN in envs/oci/secrets.yaml (none is a secret); all three empty renders only the operator NetworkPolicy, partial config fails render
   vaultOcid: ""                   # OCID of the OCI Vault
   compartmentOcid: ""             # OCID of the compartment that holds the secrets
   region: ""                      # for example ap-singapore-1
@@ -98,8 +98,6 @@ operator:
   metricsPort: 8080
   metricsFromNamespace: monitoring
 
-# Namespaces whose pods have open egress. For them a policy allows every destination EXCEPT the metadata endpoint.
-# Namespaces with a default-deny egress policy (data, shp-iam) need nothing: step 3h of tools/validate.sh fails if any of their
-# rules ever covers the endpoint. NetworkPolicy has no deny rule, so the endpoint stays blocked only while no policy allows it.
-imdsGuard:
-  namespaces: [shp-apps, monitoring]
+# Other namespaces (shp-apps, data, shp-iam, monitoring) are NOT given a broad 0.0.0.0/0 except IMDS policy here:
+# NetworkPolicies are additive, so broad egress would override per-service allowlists. Step 3h of tools/validate.sh verifies
+# that no policy outside external-secrets permits 169.254.169.254 and no shp-apps policy adds broad 0.0.0.0/0 egress.
