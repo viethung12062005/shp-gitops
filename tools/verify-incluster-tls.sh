@@ -20,7 +20,7 @@ LOCAL_PORT=${LOCAL_PORT:-18443}
 TMP=$(mktemp -d)
 PF=""
 fail=0
-# shellcheck disable=SC2317  # invoked by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap
 cleanup() { [ -z "$PF" ] || kill "$PF" 2>/dev/null || true; rm -rf "$TMP"; }
 trap cleanup EXIT
 
