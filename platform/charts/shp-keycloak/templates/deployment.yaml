@@ -86,6 +86,18 @@ spec:
             - name: SHP_SMTP_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ .Values.secret.name }}, key: smtp-password } }
             {{- end }}
+            {{- if .Values.otp.enabled }}
+            - { name: KC_SPI_SHP_OTP_PROVIDER, value: {{ .Values.otp.provider | quote }} }
+            - { name: KC_SPI_SHP_OTP_NOTIFICATION_BASE_URL, value: {{ required "otp.notificationBaseUrl is required" .Values.otp.notificationBaseUrl | quote }} }
+            - { name: KC_SPI_SHP_OTP_NOTIFICATION_TOKEN_URL, value: {{ required "otp.tokenUrl is required" .Values.otp.tokenUrl | quote }} }
+            - { name: KC_SPI_SHP_OTP_NOTIFICATION_CLIENT_ID, value: {{ .Values.otp.clientId | quote }} }
+            - name: KC_SPI_SHP_OTP_NOTIFICATION_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.otp.secretName | quote }}, key: {{ .Values.otp.secretKey | quote }} } }
+            {{- end }}
+            {{- if .Values.audit.enabled }}
+            - name: KC_SPI_EVENTS_LISTENER_SHP_AUDIT_URI
+              valueFrom: { secretKeyRef: { name: {{ .Values.audit.secretName | quote }}, key: {{ .Values.audit.secretKey | quote }} } }
+            {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
             - { name: management, containerPort: 9000 }
