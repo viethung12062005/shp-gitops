@@ -669,28 +669,45 @@ if deny is None: bad.append("no default-deny NetworkPolicy for the external-secr
 else:
     if deny["podSelector"] != {} or set(deny["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the external-secrets policy is not a deny-by-default policy for every pod of its namespace")
     if any(covers(r) for r in deny["egress"]): bad.append("the namespace-wide external-secrets policy allows 169.254.169.254 (only the controller may)")
-    # base policy: DNS and kube-apiserver only; no public HTTPS (any 443 rule must be limited to private, non-/0 destinations)
-    for r in deny["egress"]:
-        dests = r.get("to") or []
-        if not dests: bad.append("the namespace-wide external-secrets policy has an egress rule without a destination")
-        for x in dests:
-            blk = (x.get("ipBlock") or {}).get("cidr")
-            if blk is not None and (ipaddress.ip_network(blk, strict=False).prefixlen < 8 or not ipaddress.ip_network(blk, strict=False).is_private):
-                bad.append(f"the namespace-wide external-secrets policy allows public egress to {blk} (only the controller may reach OCI Vault)")
-            if blk is None and "namespaceSelector" not in x and "podSelector" not in x: bad.append("the namespace-wide external-secrets policy has an empty egress peer")
-    base_ports = {p.get("port") for r in deny["egress"] for p in r.get("ports") or []}
-    if 53 not in base_ports: bad.append("the namespace-wide external-secrets policy does not allow DNS (53)")
+    # base policy: exactly two egress rules, DNS and kube-apiserver; no public HTTPS, nothing else
+    eg = deny.get("egress") or []
+    if len(eg) != 2: bad.append(f"the namespace-wide external-secrets policy must have exactly 2 egress rules (DNS, kube-apiserver), got {len(eg)}")
+    def is_dns(r):
+        to, ports = r.get("to") or [], r.get("ports") or []
+        sel = lambda x: ((x.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == "kube-system" \
+                        or ((x.get("podSelector") or {}).get("matchLabels") or {}).get("k8s-app") == "kube-dns"
+        return len(to) >= 1 and all("ipBlock" not in x and sel(x) for x in to) and \
+               sorted((p.get("protocol"), p.get("port")) for p in ports) == [("TCP", 53), ("UDP", 53)]
+    def is_api(r):
+        to, ports = r.get("to") or [], r.get("ports") or []
+        def private(x):
+            blk = x.get("ipBlock")
+            if not blk or set(x) != {"ipBlock"} or blk.get("except"): return False
+            net = ipaddress.ip_network(blk["cidr"], strict=False)
+            return net.prefixlen >= 8 and net.is_private
+        return len(to) >= 1 and all(private(x) for x in to) and \
+               sorted((p.get("protocol"), p.get("port")) for p in ports) == [("TCP", 443), ("TCP", 6443)]
+    if sum(1 for r in eg if is_dns(r)) != 1: bad.append("the namespace-wide external-secrets policy needs exactly one DNS egress rule (UDP/TCP 53 to kube-system / kube-dns)")
+    if sum(1 for r in eg if is_api(r)) != 1: bad.append("the namespace-wide external-secrets policy needs exactly one kube-apiserver egress rule (TCP 443/6443 to private API server CIDRs)")
+    for r in eg:
+        if not is_dns(r) and not is_api(r): bad.append(f"the namespace-wide external-secrets policy has an unexpected egress rule: {r}")
 if ctl is None: bad.append("no external-secrets-controller NetworkPolicy")
 else:
     if (ctl["podSelector"] or {}).get("matchLabels") != {"app.kubernetes.io/name": "external-secrets"}: bad.append("the controller policy does not select exactly app.kubernetes.io/name: external-secrets")
-    allowing = [r for r in ctl["egress"] if covers(r)]
-    if len(allowing) != 1 or allowing[0]["to"] != [{"ipBlock": {"cidr": "169.254.169.254/32"}}] or [p["port"] for p in allowing[0]["ports"]] != [80]:
-        bad.append("the controller policy does not allow exactly 169.254.169.254/32 on port 80")
-    HTTPS = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"port": 443, "protocol": "TCP"}]}
-    https = [r for r in ctl["egress"] if any(p.get("port") == 443 for p in r.get("ports") or [])]
-    if len(https) != 1 or https[0].get("ports") != HTTPS["ports"] or len(https[0].get("to") or []) != 1 or \
-       (https[0]["to"][0].get("ipBlock") or {}).get("cidr") != "0.0.0.0/0" or sorted(https[0]["to"][0]["ipBlock"].get("except", [])) != sorted(HTTPS["to"][0]["ipBlock"]["except"]) or set(https[0]["to"][0]) != {"ipBlock"}:
-        bad.append("the controller policy must have exactly one HTTPS rule: TCP 443 to 0.0.0.0/0 except 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16")
+    CTL_EGRESS = [
+        {"to": [{"ipBlock": {"cidr": "169.254.169.254/32"}}], "ports": [{"port": 80, "protocol": "TCP"}]},
+        {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"port": 443, "protocol": "TCP"}]},
+    ]
+    norm = lambda r: {"to": [{"ipBlock": {"cidr": x["ipBlock"]["cidr"], **({"except": sorted(x["ipBlock"]["except"])} if x["ipBlock"].get("except") else {})}} if set(x) == {"ipBlock"} else x for x in r.get("to") or []],
+                      "ports": r.get("ports"), **{k: v for k, v in r.items() if k not in ("to", "ports")}}
+    want = [norm(r) for r in CTL_EGRESS]
+    got = [norm(r) for r in ctl.get("egress") or []]
+    if len(got) != 2: bad.append(f"the controller policy must have exactly 2 egress rules (IMDS, OCI Vault HTTPS), got {len(got)}")
+    if want[0] not in got: bad.append("the controller policy must allow exactly 169.254.169.254/32 on TCP 80 (ports == [{port: 80, protocol: TCP}])")
+    if want[1] not in got: bad.append("the controller policy must have exactly one HTTPS rule: TCP 443 to 0.0.0.0/0 except 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16")
+    if len(got) == 2 and want[0] in got and want[1] in got and got[0] == got[1]: bad.append("the controller policy has a duplicated egress rule")
+    for r in got:
+        if r not in want: bad.append(f"the controller policy has an unexpected egress rule: {r}")
 if sorted(my) != EXPECTED_NP: bad.append(f"shp-secrets must render only the two external-secrets NetworkPolicies, got {sorted(my)}")
 # Namespaces with a default-deny egress policy: it must still select every pod
 for ns in ("data",):
@@ -748,16 +765,20 @@ def check(v, sc, path, errs):
             elif isinstance(sc.get("additionalProperties"), dict): check(item, sc["additionalProperties"], f"{path}.{k}", errs)
             elif sc.get("additionalProperties") is True or sc.get("x-kubernetes-preserve-unknown-fields"): continue
             else: errs.append(f"{path}.{k}: unknown field (not in the CRD schema)")
-for f in ("secrets-oci.yaml", "data-oci.yaml", "brokers-oci.yaml", "keycloak-oci.yaml"):
-    for d in load(f"{out}/{f}"):
-        if d["kind"] not in ("ClusterSecretStore", "ExternalSecret"): continue
+crd_checked = 0
+for path in scanned:
+    f = os.path.basename(path)
+    for d in load(path):
+        if d.get("kind") not in ("ClusterSecretStore", "ExternalSecret"): continue
         sc = served.get(d["kind"], {}).get(d["apiVersion"].split("/")[-1], {}).get("schema", {}).get("openAPIV3Schema")
         if sc is None: bad.append(f"{f}: {d['kind']} {d['metadata']['name']}: no served CRD schema for {d['apiVersion']}"); continue
+        crd_checked += 1
         errs = []
         body = {k: v for k, v in d.items() if k not in ("apiVersion", "kind", "metadata")}   # metadata and type meta are validated by the API server itself
         top = {**sc, "required": [r for r in sc.get("required", []) if r in body or r not in ("apiVersion", "kind", "metadata")]}
         check(body, top, "", errs)
         bad += [f"{f}: {d['kind']} {d['metadata']['name']}: {e}" for e in errs]
+if crd_checked == 0: bad.append("no ClusterSecretStore or ExternalSecret found in the OCI renders to validate against the CRD schema")
 if "v1" in served.get("ClusterSecretStore", {}):
     props = served["ClusterSecretStore"]["v1"]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]["provider"]["properties"].get("oracle", {}).get("properties", {})
     for field in ("vault", "compartment", "region", "principalType"):
