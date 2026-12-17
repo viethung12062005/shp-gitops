@@ -32,7 +32,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -su
 ENDPOINTS="
 data postgresql-keycloak 5432 5432 postgres
 data postgresql-scheduling 5432 5432 postgres
-data mongodb 27017 27017 http
+data mongodb 27017 27017 mongo
 data redis 6379 6379 redis
 data rabbitmq 5671 5672 amqp
 data rabbitmq 15691 15692 http
@@ -81,6 +81,10 @@ plaintext_accepted() { # protocol
     case $1 in
       postgres) printf '\0\0\0\x17\0\003\0\0user\0postgres\0\0' >&3 ;; # startup message without SSL
       redis) printf 'PING\r\n' >&3 ;;
+      # OP_MSG {hello: 1, $db: "admin"}: MongoDB does not speak HTTP, so an HTTP probe would always look refused
+      mongo)
+        # shellcheck disable=SC2016  # "$db" is the literal BSON field name
+        printf '\x34\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\xdd\x07\x00\x00\x00\x00\x00\x00\x00\x1f\x00\x00\x00\x10hello\x00\x01\x00\x00\x00\x02$db\x00\x06\x00\x00\x00admin\x00\x00' >&3 ;;
       amqp) printf 'AMQP\0\0\x09\x01' >&3 ;;
       smtp) printf 'EHLO probe\r\nQUIT\r\n' >&3 ;;
       http) printf 'GET / HTTP/1.0\r\n\r\n' >&3 ;;
@@ -91,6 +95,7 @@ plaintext_accepted() { # protocol
   case $1 in
     postgres) [[ $reply == R* ]] ;;
     redis) [[ $reply == +PONG* || $reply == -NOAUTH* ]] ;;
+    mongo) [[ $reply == *maxWireVersion* ]] ;; # a hello reply over plaintext
     amqp) [[ -n $reply && $reply != AMQP* ]] ;;
     smtp) [[ $reply == *250[-\ ]AUTH* ]] ;; # AUTH offered before STARTTLS
     http) [[ $reply == HTTP/* && $reply != *'HTTP request to an HTTPS server'* ]] ;;
