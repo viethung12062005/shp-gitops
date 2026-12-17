@@ -1,10 +1,10 @@
-# Values of the in-cluster databases (platform/charts/shp-data) on the OCI k3d VM (GOP-11, ADR-0022, ADR-0025). FILL IN the two
-# image digests before the first sync (none is a secret); the chart refuses to render while one is empty.
+# Values of the in-cluster databases (platform/charts/shp-data) on the OCI k3d VM (GOP-11, ADR-0022, ADR-0025). The image
+# digests are pinned (linux/arm64); the chart refuses to render while one is empty. None is a secret.
 # OCI Vault must hold these secrets before the first sync (names only here): keycloak-db-password (shared with Keycloak),
 # scheduling-db-password, mongodb-root-password, mongodb-keyfile.
 postgresql:
   image:
-    digest: ""                # FILL IN: digest of docker.io/library/postgres:17.5 (linux/arm64)
+    digest: "sha256:1028ec6649ae330d1241adea250c7ce84abaaf13e4f38ce5e422431f42c48ee7"  # docker.io/library/postgres:17.5 (linux/arm64)
 mongodb:
   image:
-    digest: ""                # FILL IN: digest of docker.io/library/mongo:8.0.4 (linux/arm64)
+    digest: "sha256:a76cbb4d4f8410d918acd7864851d989dc098a302f08130272431f687d71ff07"  # docker.io/library/mongo:8.0.4 (linux/arm64)
