@@ -576,11 +576,17 @@ if script.count('members: [{ _id: 0') != 1: bad.append("mongodb: replica set is 
 policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
 if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):
     bad.append("default-deny is not a deny-all policy")
+def peers(policy, port):
+    return [f for r in policy["ingress"] if [p["port"] for p in r["ports"]] == [port] for f in r["from"]]
 def sources(policy, port):
-    return [(f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] if "namespaceSelector" in f else "same-pods")
-            for r in policy["ingress"] if [p["port"] for p in r["ports"]] == [port] for f in r["from"]]
-if sources(policies["postgresql-keycloak"], 5432) != ["shp-iam"]: bad.append("Keycloak database does not admit exactly shp-iam on 5432")
-if sources(policies["postgresql-scheduling"], 5432) != ["shp-apps"]: bad.append("scheduling database does not admit exactly shp-apps on 5432")
+    return [(f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] if "namespaceSelector" in f else "same-pods") for f in peers(policy, port)]
+BACKUP_PEER = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "data"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/component": "backup"}}}
+def admits_client_and_backup(policy, client_ns):
+    ps = peers(policy, 5432)
+    other = [f for f in ps if f != BACKUP_PEER]
+    return len(ps) == 2 and len(other) == 1 and (other[0].get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == client_ns
+if not admits_client_and_backup(policies["postgresql-keycloak"], "shp-iam"): bad.append("Keycloak database does not admit exactly shp-iam and the data backup pod on 5432")
+if not admits_client_and_backup(policies["postgresql-scheduling"], "shp-apps"): bad.append("scheduling database does not admit exactly shp-apps and the data backup pod on 5432")
 if "shp-iam" in sources(policies["postgresql-scheduling"], 5432) or "shp-iam" in sources(policies["mongodb"], 27017): bad.append("shp-iam reaches a database that is not its own")
 # The pod labels and host that Keycloak (envs/oci/keycloak.yaml) points at must exist
 kc_policy = next(d for d in kc if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "keycloak")["spec"]["egress"]
