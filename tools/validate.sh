@@ -568,7 +568,7 @@ PY
 
 echo "== 3h. OCI Vault, External Secrets Operator and the metadata endpoint (GOP-16, ADR-0025)"
 python3 -I - "$OUT" "$STRICT" <<'PY' || fail=1
-import glob, ipaddress, os, sys, yaml
+import glob, ipaddress, os, re, sys, yaml
 out = sys.argv[1]
 IMDS = ipaddress.ip_address("169.254.169.254")
 bad = []
@@ -657,7 +657,7 @@ for f in scanned:
 my = {(d["metadata"]["namespace"], d["metadata"]["name"]): d["spec"] for d in of(secrets, "NetworkPolicy")}
 for d in policies:
     ns = d["metadata"].get("namespace")
-    if ns == "external-secrets": continue
+    if (ns, d["metadata"]["name"]) == ("external-secrets", "external-secrets-controller"): continue   # the only verified exemption, checked below
     for rule in d["spec"].get("egress") or []:
         if covers(rule): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} allows 169.254.169.254")
         # broad 0.0.0.0/0 is only the Entra ID token endpoint of ml-retrain: HTTPS only, metadata endpoint excepted (covers() proved the latter)
@@ -669,13 +669,28 @@ if deny is None: bad.append("no default-deny NetworkPolicy for the external-secr
 else:
     if deny["podSelector"] != {} or set(deny["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the external-secrets policy is not a deny-by-default policy for every pod of its namespace")
     if any(covers(r) for r in deny["egress"]): bad.append("the namespace-wide external-secrets policy allows 169.254.169.254 (only the controller may)")
+    # base policy: DNS and kube-apiserver only; no public HTTPS (any 443 rule must be limited to private, non-/0 destinations)
+    for r in deny["egress"]:
+        dests = r.get("to") or []
+        if not dests: bad.append("the namespace-wide external-secrets policy has an egress rule without a destination")
+        for x in dests:
+            blk = (x.get("ipBlock") or {}).get("cidr")
+            if blk is not None and (ipaddress.ip_network(blk, strict=False).prefixlen < 8 or not ipaddress.ip_network(blk, strict=False).is_private):
+                bad.append(f"the namespace-wide external-secrets policy allows public egress to {blk} (only the controller may reach OCI Vault)")
+            if blk is None and "namespaceSelector" not in x and "podSelector" not in x: bad.append("the namespace-wide external-secrets policy has an empty egress peer")
+    base_ports = {p.get("port") for r in deny["egress"] for p in r.get("ports") or []}
+    if 53 not in base_ports: bad.append("the namespace-wide external-secrets policy does not allow DNS (53)")
 if ctl is None: bad.append("no external-secrets-controller NetworkPolicy")
 else:
     if (ctl["podSelector"] or {}).get("matchLabels") != {"app.kubernetes.io/name": "external-secrets"}: bad.append("the controller policy does not select exactly app.kubernetes.io/name: external-secrets")
     allowing = [r for r in ctl["egress"] if covers(r)]
     if len(allowing) != 1 or allowing[0]["to"] != [{"ipBlock": {"cidr": "169.254.169.254/32"}}] or [p["port"] for p in allowing[0]["ports"]] != [80]:
         bad.append("the controller policy does not allow exactly 169.254.169.254/32 on port 80")
-    if not any([p["port"] for p in r.get("ports") or []] == [443] for r in ctl["egress"]): bad.append("the controller policy does not allow OCI Vault HTTPS (443)")
+    HTTPS = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"port": 443, "protocol": "TCP"}]}
+    https = [r for r in ctl["egress"] if any(p.get("port") == 443 for p in r.get("ports") or [])]
+    if len(https) != 1 or https[0].get("ports") != HTTPS["ports"] or len(https[0].get("to") or []) != 1 or \
+       (https[0]["to"][0].get("ipBlock") or {}).get("cidr") != "0.0.0.0/0" or sorted(https[0]["to"][0]["ipBlock"].get("except", [])) != sorted(HTTPS["to"][0]["ipBlock"]["except"]) or set(https[0]["to"][0]) != {"ipBlock"}:
+        bad.append("the controller policy must have exactly one HTTPS rule: TCP 443 to 0.0.0.0/0 except 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16")
 if sorted(my) != EXPECTED_NP: bad.append(f"shp-secrets must render only the two external-secrets NetworkPolicies, got {sorted(my)}")
 # Namespaces with a default-deny egress policy: it must still select every pod
 for ns in ("data",):
@@ -703,6 +718,46 @@ for kind, docs in (("ClusterSecretStore", stores), ("ExternalSecret", external))
     if "v1" not in served.get(kind, {}): bad.append(f"the operator CRD {kind} does not serve external-secrets.io/v1")
     for d in docs:
         if d["apiVersion"] != "external-secrets.io/v1": bad.append(f"{kind} {d['metadata']['name']} uses apiVersion {d['apiVersion']}, expected external-secrets.io/v1")
+# every rendered OCI ClusterSecretStore and ExternalSecret against the openAPIV3Schema of the served CRD (required, types, enums, unknown fields)
+def check(v, sc, path, errs):
+    if sc.get("x-kubernetes-int-or-string"):
+        if not isinstance(v, (int, str)) or isinstance(v, bool): errs.append(f"{path}: expected int or string")
+        return
+    if v is None:
+        if not sc.get("nullable"): errs.append(f"{path}: null is not allowed")
+        return
+    t = sc.get("type")
+    ok = {"object": lambda: isinstance(v, dict), "array": lambda: isinstance(v, list), "string": lambda: isinstance(v, str),
+          "boolean": lambda: isinstance(v, bool), "integer": lambda: isinstance(v, int) and not isinstance(v, bool),
+          "number": lambda: isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if t in ok and not ok[t](): errs.append(f"{path}: expected {t}, got {type(v).__name__}"); return
+    if "enum" in sc and v not in sc["enum"]: errs.append(f"{path}: {v!r} is not one of {sc['enum']}")
+    if isinstance(v, str):
+        if "minLength" in sc and len(v) < sc["minLength"]: errs.append(f"{path}: shorter than {sc['minLength']}")
+        if "pattern" in sc and not re.search(sc["pattern"], v): errs.append(f"{path}: does not match {sc['pattern']}")
+    if isinstance(v, list):
+        if "minItems" in sc and len(v) < sc["minItems"]: errs.append(f"{path}: fewer than {sc['minItems']} items")
+        for i, item in enumerate(v):
+            if "items" in sc: check(item, sc["items"], f"{path}[{i}]", errs)
+    if isinstance(v, dict):
+        props = sc.get("properties", {})
+        for r in sc.get("required", []):
+            if r not in v: errs.append(f"{path}: missing required field {r}")
+        for k, item in v.items():
+            if k in props: check(item, props[k], f"{path}.{k}", errs)
+            elif isinstance(sc.get("additionalProperties"), dict): check(item, sc["additionalProperties"], f"{path}.{k}", errs)
+            elif sc.get("additionalProperties") is True or sc.get("x-kubernetes-preserve-unknown-fields"): continue
+            else: errs.append(f"{path}.{k}: unknown field (not in the CRD schema)")
+for f in ("secrets-oci.yaml", "data-oci.yaml", "brokers-oci.yaml", "keycloak-oci.yaml"):
+    for d in load(f"{out}/{f}"):
+        if d["kind"] not in ("ClusterSecretStore", "ExternalSecret"): continue
+        sc = served.get(d["kind"], {}).get(d["apiVersion"].split("/")[-1], {}).get("schema", {}).get("openAPIV3Schema")
+        if sc is None: bad.append(f"{f}: {d['kind']} {d['metadata']['name']}: no served CRD schema for {d['apiVersion']}"); continue
+        errs = []
+        body = {k: v for k, v in d.items() if k not in ("apiVersion", "kind", "metadata")}   # metadata and type meta are validated by the API server itself
+        top = {**sc, "required": [r for r in sc.get("required", []) if r in body or r not in ("apiVersion", "kind", "metadata")]}
+        check(body, top, "", errs)
+        bad += [f"{f}: {d['kind']} {d['metadata']['name']}: {e}" for e in errs]
 if "v1" in served.get("ClusterSecretStore", {}):
     props = served["ClusterSecretStore"]["v1"]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]["provider"]["properties"].get("oracle", {}).get("properties", {})
     for field in ("vault", "compartment", "region", "principalType"):
