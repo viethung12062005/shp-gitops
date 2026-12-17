@@ -206,6 +206,13 @@ def verify_existing_genesis(existing_keys, fetch_batch):
             raise RuntimeError(
                 f"invalid genesis hash for existing batch {min_key}: prevHash={prev_hash}"
             )
+        _, max_key = items[-1]
+        if max_key != min_key:
+            raw_bytes, metadata = fetch_batch(max_key)
+            try:
+                validate(raw_bytes, metadata)
+            except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
+                raise RuntimeError(f"invalid existing tip batch {max_key}: {error}") from error
         for i in range(1, len(items)):
             prev_seq, prev_key = items[i - 1]
             seq, key = items[i]
@@ -274,79 +281,74 @@ def main():
     verify_full_enabled = verify_full_raw == "true"
 
     existing_s3_keys = list_s3_keys(endpoint, bucket)
-    pending = {}
     with tempfile.TemporaryDirectory() as tmp:
-        file = os.path.join(tmp, "batch")
+        stage_path = os.path.join(tmp, "batch")
         if existing_s3_keys:
-            fetch_batch = lambda key: s3_fetch_batch(endpoint, bucket, key, file)
+            fetch_batch = lambda key: s3_fetch_batch(endpoint, bucket, key, stage_path)
             if verify_full_enabled:
                 verify_full_bucket(existing_s3_keys, fetch_batch)
                 print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")
             else:
                 verify_existing_genesis(existing_s3_keys, fetch_batch)
+            if os.path.exists(stage_path):
+                os.remove(stage_path)
         blobs = az(account, blob_endpoint, "list", "--container-name", "audit", "--include", "m", "--num-results", "*")
-        stage_idx = 0
-        for blob in blobs:
+        candidates = [blob for blob in blobs if path_pattern.fullmatch(blob["name"])
+                      and blob["name"] not in existing_s3_keys]
+        candidates.sort(key=lambda blob: (*parse_batch_path(blob["name"]), blob["name"]))
+        existing_tips = compute_existing_tip_by_instance(existing_s3_keys)
+        tip_by_instance = {}
+        for instance in {parse_batch_path(blob["name"])[0] for blob in candidates}:
+            if instance in existing_tips:
+                tip_seq, tip_key = existing_tips[instance]
+                tip_hash = s3_head_batchhash(endpoint, bucket, tip_key)
+                if not isinstance(tip_hash, str) or not hex_pattern.fullmatch(tip_hash):
+                    raise RuntimeError(f"missing or invalid batchhash metadata for predecessor {tip_key}")
+                tip_by_instance[instance] = (tip_seq, tip_key, tip_hash)
+
+        copied_count = 0
+        for blob in candidates:
             key = blob["name"]
-            if not path_pattern.fullmatch(key):
-                continue
-            if key in existing_s3_keys:
-                continue
-            # A conditional read prevents copying a blob changed after its metadata was listed.
+            instance, seq = parse_batch_path(key)
             etag = (blob.get("properties") or {}).get("etag")
             if not etag:
                 print("Skipping an unsealed audit blob", file=sys.stderr)
                 continue
-            staged_path = os.path.join(tmp, f"stage-{stage_idx}.ndjson")
+            # A conditional read prevents copying a blob changed after its metadata was listed.
             download = az_run(account, blob_endpoint, "download", "--container-name", "audit", "--name", key,
-                              "--file", staged_path, "--if-match", etag, "--overwrite", "true", allowed=True)
+                              "--file", stage_path, "--if-match", etag, "--overwrite", "true", allowed=True)
             if download.returncode != 0:
-                if os.path.exists(staged_path):
-                    os.remove(staged_path)
+                if os.path.exists(stage_path):
+                    os.remove(stage_path)
                 if re.search(r"\b(412|ConditionNotMet|PreconditionFailed)\b", download.stderr, re.IGNORECASE):
                     print(f"Warning: skipping audit blob modified during download (ETag mismatch): {key}",
                           file=sys.stderr)
                     continue
                 raise RuntimeError(f"command failed: az download (exit {download.returncode})")
             try:
-                with open(staged_path, "rb") as stream:
+                with open(stage_path, "rb") as stream:
                     prev, prev_hash, batch_hash, count = validate(stream.read(), blob.get("metadata"))
             except (ValueError, KeyError, UnicodeError, json.JSONDecodeError):
-                if os.path.exists(staged_path):
-                    os.remove(staged_path)
+                os.remove(stage_path)
                 print("Skipping an unsealed audit blob", file=sys.stderr)
                 continue
-            pending[key] = (staged_path, prev, prev_hash, batch_hash, count)
-            stage_idx += 1
-
-        verify_chain(
-            pending,
-            existing_keys=existing_s3_keys,
-            head_hash_lookup=lambda prev_key: s3_head_batchhash(endpoint, bucket, prev_key),
-        )
-
-        copied_count = 0
-        for key in sorted(pending, key=lambda k: (parse_batch_path(k)[1], k)):
-            staged_path, expected_prev, expected_prev_hash, batch_hash, expected_count = pending[key]
-            found = aws(endpoint, "head-object", "--bucket", bucket, "--key", key, allowed=True)
-            if found.returncode == 0:
-                existing_s3_keys.add(key)
-                if os.path.exists(staged_path):
-                    os.remove(staged_path)
-                continue
-            # Only a confirmed 404 permits an upload; authorization and network failures fail closed.
-            if not re.search(r"\b(404|NoSuchKey|NotFound)\b", found.stderr):
-                raise RuntimeError("S3 head-object failed")
-            aws(endpoint, "put-object", "--bucket", bucket, "--key", key, "--body", staged_path,
+            tip = tip_by_instance.get(instance)
+            if tip is None:
+                if prev is not None or prev_hash != "0" * 64:
+                    raise RuntimeError(f"invalid genesis batch {key}")
+            else:
+                tip_seq, tip_key, tip_hash = tip
+                if seq <= tip_seq or prev != tip_key or prev_hash.lower() != tip_hash.lower():
+                    raise RuntimeError(f"broken or forked audit chain: {key} does not extend {tip_key}")
+            aws(endpoint, "put-object", "--bucket", bucket, "--key", key, "--body", stage_path,
                 "--metadata", f"batchhash={batch_hash}", "--checksum-algorithm", "SHA256",
                 "--if-none-match", "*")
-            info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
-            aws(endpoint, "get-object", "--bucket", bucket, "--key", key, file)
-            with open(file, "rb") as stream:
-                rb_prev, rb_prev_hash, rb_hash, rb_count = validate(stream.read(), info.get("Metadata"))
-            if (rb_prev, rb_prev_hash, rb_hash, rb_count) != (expected_prev, expected_prev_hash, batch_hash, expected_count):
+            raw_bytes, metadata = s3_fetch_batch(endpoint, bucket, key, stage_path)
+            rb_prev, rb_prev_hash, rb_hash, rb_count = validate(raw_bytes, metadata)
+            if (rb_prev, rb_prev_hash, rb_hash, rb_count) != (prev, prev_hash, batch_hash, count):
                 raise RuntimeError(f"S3 read-back mismatch for {key}")
-            os.remove(staged_path)
+            tip_by_instance[instance] = (seq, key, batch_hash)
+            os.remove(stage_path)
             copied_count += 1
 
         print(f"Verified {copied_count} newly copied audit batches ({len(existing_s3_keys)} existing in S3)")

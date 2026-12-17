@@ -1057,6 +1057,19 @@ try:
     batches = {first: genesis, third: linked}
     namespace["verify_existing_genesis"](batches, batches.__getitem__)
     namespace["verify_full_bucket"](batches, batches.__getitem__)
+    fetched = []
+    def track_fetch(key):
+        fetched.append(key)
+        return batches[key]
+    namespace["verify_existing_genesis"](batches, track_fetch)
+    if fetched != [first, third]: bad.append("incremental verification must read genesis and tip")
+    corrupt_tip = {first: genesis, third: (linked[0] + b"tampered", linked[1])}
+    try:
+        namespace["verify_existing_genesis"](corrupt_tip, corrupt_tip.__getitem__)
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        bad.append("incremental verification accepted a corrupt tip")
     for invalid in (batch(first, "f" * 64), batch("v1/2026/01/01/00/node-2.ndjson", genesis[1]["batchhash"]), (linked[0] + b"tampered", linked[1])):
         broken = {first: genesis, third: invalid}
         try:
@@ -1065,6 +1078,33 @@ try:
             pass
         else:
             bad.append("full verification accepted a tampered or forked chain")
+    # Run the copy loop with a reversed backlog and record storage operations.
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    events = []
+    blobs = [{"name": key, "metadata": batches[key][1], "properties": {"etag": "sealed"}}
+             for key in (third, first)]
+    objects = {}
+    def fake_download(account, endpoint, *args, **kwargs):
+        key, path = args[args.index("--name") + 1], args[args.index("--file") + 1]
+        events.append(("download", key))
+        with open(path, "wb") as f: f.write(batches[key][0])
+        return SimpleNamespace(returncode=0, stderr="")
+    def fake_aws(endpoint, *args, **kwargs):
+        assert args[0] == "put-object"
+        key, path = args[args.index("--key") + 1], args[args.index("--body") + 1]
+        events.append(("put", key))
+        with open(path, "rb") as f: objects[key] = (f.read(), batches[key][1])
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+    def fake_fetch(endpoint, bucket, key, path):
+        events.append(("readback", key))
+        return objects[key]
+    with patch.dict(os.environ, {"S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test", "VERIFY_FULL_BUCKET": "false"}), \
+         patch.dict(namespace, {"list_s3_keys": lambda *a: set(), "az": lambda *a: blobs,
+                                "az_run": fake_download, "aws": fake_aws, "s3_fetch_batch": fake_fetch}):
+        namespace["main"]()
+    if events != [(op, key) for key in (first, third) for op in ("download", "put", "readback")]:
+        bad.append(f"copy loop did not process batches one at a time in order: {events}")
     if not re.search(r'az\([^)]*"list"[^)]*"--num-results"\s*,\s*"\*"', script):
         bad.append("copy-audit.sh must pass --num-results '*' to az storage blob list")
     az_download = re.search(r'az_run\([^)]*"download"[^)]*"--if-match"[^)]*allowed\s*=\s*True', script, re.DOTALL)
@@ -1072,39 +1112,23 @@ try:
             and all(tok in script for tok in ("ConditionNotMet", "PreconditionFailed", "412"))
             and re.search(r'(?:412|ConditionNotMet|PreconditionFailed)[\s\S]{0,300}\bcontinue\b', script)):
         bad.append("copy-audit.sh must handle ETag precondition failures (412/ConditionNotMet/PreconditionFailed) without aborting the loop")
-    skip_existing = re.search(r'if\s+key\s+in\s+existing_s3_keys\s*:\s*\n\s*continue\b', script)
     if not ("def list_s3_keys(" in script and "existing_s3_keys = list_s3_keys(" in script
-            and skip_existing and az_download and skip_existing.start() < az_download.start()):
-        bad.append("copy-audit.sh must check list_s3_keys / existing_s3_keys to skip already-copied blobs before calling az_run download")
-    verify_call = re.search(
-        r'verify_chain\(\s*pending\s*,\s*existing_keys\s*=\s*existing_s3_keys\s*,\s*head_hash_lookup\s*=[\s\S]{0,120}s3_head_batchhash\(',
-        script,
-    )
-    put_object = re.search(r'aws\([^)]*"put-object"', script)
-    if not (verify_call and put_object and verify_call.start() < put_object.start()):
-        bad.append("copy-audit.sh must call verify_chain(pending, ...) before put-object so unverified/orphan/forked batches are never uploaded")
-    tip_fn_match = re.search(r'def compute_existing_tip_by_instance\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
-    tip_fn_body = tip_fn_match.group(0) if tip_fn_match else ""
-    verify_chain_match = re.search(r'def verify_chain\([^)]*existing_keys[^)]*head_hash_lookup[^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
-    verify_chain_body = verify_chain_match.group(0) if verify_chain_match else ""
-    if not (tip_fn_body
-            and "parse_batch_path" in tip_fn_body
-            and verify_chain_body
-            and "compute_existing_tip_by_instance(" in verify_chain_body
-            and verify_chain_body.count("duplicate genesis batch") >= 2
-            and re.search(r'first_seq\s*<=\s*tip_seq', verify_chain_body)
-            and re.search(r'first_prev\s*!=\s*tip_key', verify_chain_body)
-            and re.search(r'seq\s*<=\s*expected_prev_seq', verify_chain_body)
-            and re.search(r'prev\s*!=\s*expected_prev_key', verify_chain_body)):
-        bad.append("copy-audit.sh verify_chain must use compute_existing_tip_by_instance to enforce linear tip extension, strictly increasing sequences, and single genesis per instance")
-    s3_head_match = re.search(r'def s3_head_batchhash\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
-    s3_head_body = s3_head_match.group(0) if s3_head_match else ""
-    if not (s3_head_body
-            and '"head-object"' in s3_head_body
-            and '"get-object"' not in s3_head_body
-            and re.search(r'for\s+key\s+in\s+sorted\(\s*pending\b[\s\S]{0,1500}"get-object"', script)
-            and not re.search(r'for\s+\w+\s+in\s+existing_s3_keys\s*:[\s\S]{0,300}"get-object"', script)):
-        bad.append("copy-audit.sh must use s3_head_batchhash (head-object) for incremental predecessor verification instead of downloading historical S3 objects")
+            and 'blob["name"] not in existing_s3_keys' in script and az_download):
+        bad.append("copy-audit.sh must skip existing keys before downloading candidates")
+    main_match = re.search(r'def main\([^)]*\):[\s\S]*?(?=\nif __name__|\Z)', script)
+    main_body = main_match.group(0) if main_match else ""
+    put_object = re.search(r'aws\([^)]*"put-object"', main_body)
+    if not ("compute_existing_tip_by_instance(" in main_body
+            and "s3_head_batchhash(" in main_body
+            and 'candidates.sort(key=lambda blob: (*parse_batch_path(blob["name"]), blob["name"]))' in main_body
+            and 'tip = tip_by_instance.get(instance)' in main_body
+            and put_object and main_body.index('tip = tip_by_instance.get(instance)') < put_object.start()
+            and 'seq <= tip_seq or prev != tip_key or prev_hash.lower() != tip_hash.lower()' in main_body
+            and 'prev is not None or prev_hash != "0" * 64' in main_body
+            and 's3_fetch_batch(endpoint, bucket, key, stage_path)' in main_body[put_object.start():]
+            and 'tip_by_instance[instance] = (seq, key, batch_hash)' in main_body[put_object.start():]
+            and 'os.remove(stage_path)' in main_body[put_object.start():]):
+        bad.append("copy-audit.sh must validate and copy one sorted batch at a time, verify read-back and advance its tip")
     genesis_fn_match = re.search(r'def verify_existing_genesis\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
     genesis_fn_body = genesis_fn_match.group(0) if genesis_fn_match else ""
     full_fn_match = re.search(r'def verify_full_bucket\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
