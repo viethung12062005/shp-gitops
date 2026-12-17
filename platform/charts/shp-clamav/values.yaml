@@ -1,0 +1,32 @@
+# Default values for shp-clamav.
+# Disabled in the initial deployment per GOP-22.
+enabled: false
+
+image:
+  repository: docker.io/clamav/clamav-debian
+  tag: stable
+  # Verified linux/arm64 digest
+  digest: sha256:59768fd11a49fa27ba04ceea9eca6d1e64d6078cacba8b23168285599f7ad286
+  pullPolicy: IfNotPresent
+
+service:
+  port: 3310
+
+persistence:
+  size: 2Gi
+  storageClassName: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 1Gi
+  limits:
+    cpu: 500m
+    memory: 2Gi
+
+documentNamespace: shp-apps
+documentPodLabelKey: app.kubernetes.io/name
+documentPodLabelValue: document
+
+# Allow freshclam signature updates over HTTPS (443), excluding RFC1918 and IMDS.
+freshclamEgress: true

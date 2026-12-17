@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shp-clamav
+description: Optional ClamAV malware scanner for document service (disabled by default on single-node OCI)
+type: application
+version: 0.1.0
+appVersion: "1.4"

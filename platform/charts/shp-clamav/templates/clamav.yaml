@@ -1,0 +1,130 @@
+{{- if .Values.enabled }}
+{{- $digest := required "image.digest is required when enabled=true" .Values.image.digest }}
+{{- if not (hasPrefix "sha256:" $digest) }}
+{{- fail "image.digest must start with sha256:" }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: clamav-signatures
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/part-of: shp-clamav
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.persistence.storageClassName }}
+  storageClassName: {{ .Values.persistence.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clamav
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/part-of: shp-clamav
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: clamav }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clamav
+        app.kubernetes.io/part-of: shp-clamav
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 100
+        fsGroup: 100
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: clamav
+          image: "{{ .Values.image.repository }}{{ if .Values.image.tag }}:{{ .Values.image.tag }}{{ end }}@{{ $digest }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: clamd, containerPort: 3310, protocol: TCP }
+          readinessProbe:
+            tcpSocket: { port: 3310 }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket: { port: 3310 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: signatures, mountPath: /var/lib/clamav }
+            - { name: tmp, mountPath: /tmp }
+            - { name: run, mountPath: /run/clamav }
+      volumes:
+        - name: signatures
+          persistentVolumeClaim: { claimName: clamav-signatures }
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/part-of: shp-clamav
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: clamav
+  ports:
+    - { name: clamd, port: {{ .Values.service.port | default 3310 }}, targetPort: 3310, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clamav
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/part-of: shp-clamav
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: clamav } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.documentNamespace }} } }
+          podSelector: { matchLabels: { {{ .Values.documentPodLabelKey }}: {{ .Values.documentPodLabelValue }} } }
+      ports: [{ protocol: TCP, port: 3310 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    {{- if .Values.freshclamEgress }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports: [{ protocol: TCP, port: 443 }]
+    {{- end }}
+{{- end }}
