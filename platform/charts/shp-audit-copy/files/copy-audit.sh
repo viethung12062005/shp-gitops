@@ -187,11 +187,11 @@ def verify_existing_genesis(existing_keys, fetch_batch):
         return
     by_instance = {}
     for key in existing_keys:
-        instance, _ = parse_batch_path(key)
-        by_instance.setdefault(instance, []).append(key)
+        instance, seq = parse_batch_path(key)
+        by_instance.setdefault(instance, []).append((seq, key))
     for instance in sorted(by_instance):
-        keys = by_instance[instance]
-        min_key = min(keys, key=lambda k: (parse_batch_path(k)[1], k))
+        items = sorted(by_instance[instance], key=lambda item: (item[0], item[1]))
+        _, min_key = items[0]
         raw_bytes, metadata = fetch_batch(min_key)
         try:
             prev, prev_hash, _, _ = validate(raw_bytes, metadata)
@@ -206,6 +206,19 @@ def verify_existing_genesis(existing_keys, fetch_batch):
             raise RuntimeError(
                 f"invalid genesis hash for existing batch {min_key}: prevHash={prev_hash}"
             )
+        for i in range(1, len(items)):
+            prev_seq, prev_key = items[i - 1]
+            seq, key = items[i]
+            if seq <= prev_seq:
+                raise RuntimeError(
+                    f"non-increasing audit sequence: {key} (sequence={seq}) "
+                    f"follows {prev_key} (sequence={prev_seq})"
+                )
+            if seq != prev_seq + 1:
+                raise RuntimeError(
+                    f"missing interior batch for instance {instance}: "
+                    f"sequence gap between {prev_key} (sequence={prev_seq}) and {key} (sequence={seq})"
+                )
 
 def verify_full_bucket(existing_keys, fetch_batch):
     existing_keys = set(existing_keys or ())
@@ -277,6 +290,7 @@ def main():
             else:
                 verify_existing_genesis(existing_s3_keys, fetch_batch)
         blobs = az(account, blob_endpoint, "list", "--container-name", "audit", "--include", "m", "--num-results", "*")
+        stage_idx = 0
         for blob in blobs:
             key = blob["name"]
             if not path_pattern.fullmatch(key):
@@ -288,22 +302,27 @@ def main():
             if not etag:
                 print("Skipping an unsealed audit blob", file=sys.stderr)
                 continue
+            staged_path = os.path.join(tmp, f"stage-{stage_idx}.ndjson")
             download = az_run(account, blob_endpoint, "download", "--container-name", "audit", "--name", key,
-                              "--file", file, "--if-match", etag, "--overwrite", "true", allowed=True)
+                              "--file", staged_path, "--if-match", etag, "--overwrite", "true", allowed=True)
             if download.returncode != 0:
+                if os.path.exists(staged_path):
+                    os.remove(staged_path)
                 if re.search(r"\b(412|ConditionNotMet|PreconditionFailed)\b", download.stderr, re.IGNORECASE):
                     print(f"Warning: skipping audit blob modified during download (ETag mismatch): {key}",
                           file=sys.stderr)
                     continue
                 raise RuntimeError(f"command failed: az download (exit {download.returncode})")
             try:
-                with open(file, "rb") as stream:
-                    raw_bytes = stream.read()
-                prev, prev_hash, batch_hash, count = validate(raw_bytes, blob.get("metadata"))
+                with open(staged_path, "rb") as stream:
+                    prev, prev_hash, batch_hash, count = validate(stream.read(), blob.get("metadata"))
             except (ValueError, KeyError, UnicodeError, json.JSONDecodeError):
+                if os.path.exists(staged_path):
+                    os.remove(staged_path)
                 print("Skipping an unsealed audit blob", file=sys.stderr)
                 continue
-            pending[key] = (raw_bytes, prev, prev_hash, batch_hash, count)
+            pending[key] = (staged_path, prev, prev_hash, batch_hash, count)
+            stage_idx += 1
 
         verify_chain(
             pending,
@@ -313,17 +332,17 @@ def main():
 
         copied_count = 0
         for key in sorted(pending, key=lambda k: (parse_batch_path(k)[1], k)):
-            raw_bytes, expected_prev, expected_prev_hash, batch_hash, expected_count = pending[key]
+            staged_path, expected_prev, expected_prev_hash, batch_hash, expected_count = pending[key]
             found = aws(endpoint, "head-object", "--bucket", bucket, "--key", key, allowed=True)
             if found.returncode == 0:
                 existing_s3_keys.add(key)
+                if os.path.exists(staged_path):
+                    os.remove(staged_path)
                 continue
             # Only a confirmed 404 permits an upload; authorization and network failures fail closed.
             if not re.search(r"\b(404|NoSuchKey|NotFound)\b", found.stderr):
                 raise RuntimeError("S3 head-object failed")
-            with open(file, "wb") as stream:
-                stream.write(raw_bytes)
-            aws(endpoint, "put-object", "--bucket", bucket, "--key", key, "--body", file,
+            aws(endpoint, "put-object", "--bucket", bucket, "--key", key, "--body", staged_path,
                 "--metadata", f"batchhash={batch_hash}", "--checksum-algorithm", "SHA256",
                 "--if-none-match", "*")
             info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
@@ -332,6 +351,7 @@ def main():
                 rb_prev, rb_prev_hash, rb_hash, rb_count = validate(stream.read(), info.get("Metadata"))
             if (rb_prev, rb_prev_hash, rb_hash, rb_count) != (expected_prev, expected_prev_hash, batch_hash, expected_count):
                 raise RuntimeError(f"S3 read-back mismatch for {key}")
+            os.remove(staged_path)
             copied_count += 1
 
         print(f"Verified {copied_count} newly copied audit batches ({len(existing_s3_keys)} existing in S3)")
