@@ -1028,6 +1028,18 @@ try:
         {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"protocol": "TCP", "port": 443}]},
     ]
     if policy.get("podSelector", {}).get("matchLabels") != {"app.kubernetes.io/name": "audit-immutable-copy"} or policy.get("egress") != expected or policy.get("ingress"): bad.append("network policy differs from the restricted allowlist")
+    with open("platform/charts/shp-audit-copy/files/copy-audit.sh", encoding="utf-8") as f:
+        script = f.read()
+    if not re.search(r'az\(\s*"list"[^)]*"--num-results"\s*,\s*"\*"', script):
+        bad.append("copy-audit.sh must pass --num-results '*' to az storage blob list")
+    if not (re.search(r'az_run\(\s*"download"[^)]*"--if-match"[^)]*allowed\s*=\s*True', script, re.DOTALL)
+            and all(tok in script for tok in ("ConditionNotMet", "PreconditionFailed", "412"))
+            and re.search(r'(?:412|ConditionNotMet|PreconditionFailed)[\s\S]{0,300}\bcontinue\b', script)):
+        bad.append("copy-audit.sh must handle ETag precondition failures (412/ConditionNotMet/PreconditionFailed) without aborting the loop")
+    if not re.search(r'prev_instance\s*(?:!=|==)\s*curr_instance', script):
+        bad.append("copy-audit.sh must enforce same-instance links in hash-chain verification")
+    if not re.search(r'prev_sequence\s*(?:>=|<)\s*curr_sequence', script):
+        bad.append("copy-audit.sh must enforce strictly increasing sequence numbers in hash-chain verification")
 except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
 print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
 sys.exit(bool(bad))

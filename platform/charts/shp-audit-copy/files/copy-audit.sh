@@ -14,8 +14,14 @@ endpoint = os.environ["S3_ENDPOINT"]
 bucket = os.environ["S3_BUCKET"]
 account = os.environ["AZURE_STORAGE_ACCOUNT"]
 blob_endpoint = f"http://azurite.data.svc.cluster.local:10000/{account}"
-path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/[^/]+-\d+\.ndjson\Z")
+path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/([^/]+)-(\d+)\.ndjson\Z")
 hex_pattern = re.compile(r"[0-9a-fA-F]{64}\Z")
+
+def parse_batch_path(path):
+    match = path_pattern.fullmatch(path)
+    if not match:
+        raise ValueError(f"invalid audit batch path: {path}")
+    return match.group(1), int(match.group(2))
 
 def run(args, allowed=False):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -23,9 +29,12 @@ def run(args, allowed=False):
         raise RuntimeError(f"command failed: {args[0]} {args[1]} (exit {result.returncode})")
     return result
 
+def az_run(*args, allowed=False):
+    return run(["az", "storage", "blob", *args, "--account-name", account,
+                "--blob-endpoint", blob_endpoint, "--output", "json", "--only-show-errors"], allowed)
+
 def az(*args):
-    return json.loads(run(["az", "storage", "blob", *args, "--account-name", account,
-                           "--blob-endpoint", blob_endpoint, "--output", "json", "--only-show-errors"]).stdout)
+    return json.loads(az_run(*args).stdout)
 
 def aws(*args, allowed=False):
     return run(["aws", "--endpoint-url", endpoint, "s3api", *args, "--output", "json"], allowed)
@@ -57,15 +66,25 @@ def validate(data, metadata):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         file = os.path.join(tmp, "batch")
-        blobs = az("list", "--container-name", "audit", "--include", "m")
+        blobs = az("list", "--container-name", "audit", "--include", "m", "--num-results", "*")
         for blob in blobs:
             key = blob["name"]
             if not path_pattern.fullmatch(key):
                 continue
             # A conditional read prevents copying a blob changed after its metadata was listed.
+            etag = (blob.get("properties") or {}).get("etag")
+            if not etag:
+                print("Skipping an unsealed audit blob", file=sys.stderr)
+                continue
+            download = az_run("download", "--container-name", "audit", "--name", key, "--file", file,
+                              "--if-match", etag, "--overwrite", "true", allowed=True)
+            if download.returncode != 0:
+                if re.search(r"\b(412|ConditionNotMet|PreconditionFailed)\b", download.stderr, re.IGNORECASE):
+                    print(f"Warning: skipping audit blob modified during download (ETag mismatch): {key}",
+                          file=sys.stderr)
+                    continue
+                raise RuntimeError(f"command failed: az download (exit {download.returncode})")
             try:
-                az("download", "--container-name", "audit", "--name", key, "--file", file,
-                   "--if-match", blob["properties"]["etag"], "--overwrite", "true")
                 with open(file, "rb") as stream:
                     _, _, digest = validate(stream.read(), blob.get("metadata"))
             except (ValueError, KeyError, UnicodeError, json.JSONDecodeError):
@@ -95,9 +114,21 @@ def main():
             if prev is None:
                 if prev_hash != "0" * 64:
                     raise RuntimeError("invalid genesis hash")
-            elif prev not in chain or chain[prev][2] != prev_hash.lower() or prev in successors:
-                raise RuntimeError("broken or forked audit chain")
             else:
+                curr_instance, curr_sequence = parse_batch_path(key)
+                prev_instance, prev_sequence = parse_batch_path(prev)
+                if prev_instance != curr_instance:
+                    raise RuntimeError(
+                        f"cross-instance audit chain link: {key} (instance={curr_instance}) "
+                        f"references {prev} (instance={prev_instance})"
+                    )
+                if prev_sequence >= curr_sequence:
+                    raise RuntimeError(
+                        f"non-increasing audit sequence: {key} (sequence={curr_sequence}) "
+                        f"references {prev} (sequence={prev_sequence})"
+                    )
+                if prev not in chain or chain[prev][2] != prev_hash.lower() or prev in successors:
+                    raise RuntimeError("broken or forked audit chain")
                 successors.add(prev)
         for key in chain:
             seen = set()
@@ -112,6 +143,6 @@ def main():
 try:
     main()
 except (RuntimeError, ValueError, KeyError, OSError, UnicodeError) as error:
-    print(f"Audit copy failed: {type(error).__name__}", file=sys.stderr)
+    print(f"Audit copy failed: {type(error).__name__}: {error}", file=sys.stderr)
     sys.exit(1)
 PYTHON
