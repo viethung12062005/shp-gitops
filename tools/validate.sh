@@ -28,18 +28,16 @@ for f in clusters/uat/*.yaml; do
 done
 
 echo "== 3. Render + kubeconform"
-# Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; checked again in step 3f.
+# Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; image digest is pinned in envs/oci/keycloak.yaml; checked again in step 3f.
 KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set hostname=shp.example.org
   --set smtp.host=smtp.example.org --set smtp.from=no-reply@example.org --set smtp.user=ci)
-KC_DIGEST="image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000"
-helm template "${KC_OCI[@]}" --set "$KC_DIGEST" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
-if helm template "${KC_OCI[@]}" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
-# In-cluster databases on OCI (GOP-11): dummy digests for what envs/oci/data.yaml leaves empty; checked again in step 3g.
+helm template "${KC_OCI[@]}" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
+if helm template "${KC_OCI[@]}" --set image.digest="" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
+# In-cluster databases on OCI (GOP-11): image digests are pinned in envs/oci/data.yaml; checked again in step 3g.
 DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
-ZERO_DIGEST="sha256:$(printf '0%.0s' {1..64})"
-helm template "${DATA_OCI[@]}" --set postgresql.image.digest="$ZERO_DIGEST" --set mongodb.image.digest="$ZERO_DIGEST" > "$OUT/data-oci.yaml" \
+helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
-if helm template "${DATA_OCI[@]}" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
+if helm template "${DATA_OCI[@]}" --set postgresql.image.digest="" --set mongodb.image.digest="" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
 for env in uat prod; do
   helm template shp-baseline platform/charts/shp-baseline -f "envs/$env/platform.yaml" \
     --set acrLoginServer=acrshpci.azurecr.io --set gateway.hostname=api.$env.example.org --set gateway.acmeEmail=ci@example.org \
