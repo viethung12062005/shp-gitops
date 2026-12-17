@@ -1,16 +1,55 @@
-# gateway on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+# gateway on OCI. No Application until image.digest is set. Data settings: GOP-13.
 image:
   repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
   digest: ""
 env:
   OTEL_SERVICE_NAME: gateway
+  SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
+  SPRING_DATA_REDIS_PORT: "6379"
+  SHP_SCHEDULING_URL: http://scheduling
+  SHP_CLINICAL_URL: http://clinical
+  SHP_DOCUMENT_URL: http://document
+  SHP_NOTIFICATION_URL: http://notification
+  SHP_AUDIT_URL: http://audit
+  SHP_AI_URL: http://ai
 httpRoute:
   enabled: true
   parentRefs: [ { name: shp-gateway } ]
   pathPrefixes: [/fhir, /api]
-networkPolicy:
-  ingressFrom:
-    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
 resources:
   requests: { cpu: 50m, memory: 384Mi }
   limits: { memory: 512Mi }
+# Secrets from External Secrets (shp-secrets); never a value in this file.
+secretEnv:
+  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
+  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-gateway }
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
+  # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    # Same namespace: gateway -> service and /internal calls.
+    - to:
+        - podSelector: {}
+    # Keycloak: token signing keys (JWKS) only.
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+      ports:
+        - { port: 8080, protocol: TCP }
+    # OpenTelemetry Collector (OTLP/HTTP).
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports:
+        - { port: 4318, protocol: TCP }
+    # Redis
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+      ports:
+        - { port: 6379, protocol: TCP }

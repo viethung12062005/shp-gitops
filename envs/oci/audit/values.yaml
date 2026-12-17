@@ -1,9 +1,65 @@
-# audit on OCI. No Application until image.digest is set. Data settings come with GOP-13.
+# audit on OCI. No Application until image.digest is set. Data settings: GOP-13.
 image:
   repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
   digest: ""
 env:
   OTEL_SERVICE_NAME: audit
+  SPRING_DATA_MONGODB_HOST: mongodb-0.mongodb.data.svc.cluster.local
+  SPRING_DATA_MONGODB_PORT: "27017"
+  SPRING_DATA_MONGODB_USERNAME: root
+  SPRING_DATA_MONGODB_AUTHENTICATION_DATABASE: admin
+  SPRING_DATA_MONGODB_REPLICA_SET_NAME: rs0
+  SHP_AUDIT_STORAGE_ENDPOINT: http://azurite.data.svc.cluster.local:10000
 resources:
   requests: { cpu: 50m, memory: 384Mi }
   limits: { memory: 512Mi }
+# Secrets from External Secrets (shp-secrets); never a value in this file.
+secretEnv:
+  - { name: SPRING_DATA_MONGODB_PASSWORD, secretName: shp-mongodb, key: mongodb-password }
+  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
+  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
+  - { name: SHP_AUDIT_STORAGE_ACCOUNT, secretName: shp-audit-storage, key: azurite-audit-account }
+  - { name: SHP_AUDIT_STORAGE_KEY, secretName: shp-audit-storage, key: azurite-audit-key }
+  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-audit }
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector: {}
+  # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    # Same namespace: gateway -> service and /internal calls.
+    - to:
+        - podSelector: {}
+    # Keycloak: token signing keys (JWKS) only.
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+      ports:
+        - { port: 8080, protocol: TCP }
+    # OpenTelemetry Collector (OTLP/HTTP).
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports:
+        - { port: 4318, protocol: TCP }
+    # MongoDB (replica set rs0, single member)
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+      ports:
+        - { port: 27017, protocol: TCP }
+    # RabbitMQ
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+      ports:
+        - { port: 5672, protocol: TCP }
+    # Azurite: the audit store only (no other service has this rule)
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: azurite } }
+      ports:
+        - { port: 10000, protocol: TCP }

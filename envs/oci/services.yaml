@@ -1,8 +1,17 @@
-# Values shared by every service on the single OCI k3d VM (GOP-14). FILL IN the empty field (not a secret).
+# Values shared by every service on the single OCI k3d VM (GOP-14, GOP-13). FILL IN the empty field (not a secret).
+# No Azure Workload Identity, Key Vault CSI or JDBC authentication plugin here: the chart defaults (workloadIdentity and
+# keyVault disabled) stay, and every secret reaches a pod through secretEnv from a Secret that External Secrets creates
+# in shp-apps (platform/charts/shp-secrets, ADR-0025). Helm replaces lists, so secretEnv and networkPolicy.egress are
+# repeated in each envs/oci/<service>/values.yaml with only what that service uses.
 env:
   OIDC_AUTHORITY: ""        # FILL IN: https://<gateway.hostname>/idp/realms/shp
   OIDC_AUDIENCE: shp-api
   SHP_REQUIRE_MFA_FOR_STAFF: "true"
+  # Traces and metrics: OpenTelemetry Collector (observability); the collector ships logs to Loki, services do not.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://opentelemetry-collector.observability.svc.cluster.local:4318
+  # RabbitMQ in namespace data (platform/charts/shp-brokers); the credentials come from Secret shp-rabbitmq.
+  SPRING_RABBITMQ_HOST: rabbitmq.data.svc.cluster.local
+  SPRING_RABBITMQ_PORT: "5672"
 replicaCount: 1
 pdb:
   enabled: false

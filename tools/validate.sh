@@ -691,6 +691,63 @@ print("  " + ("\n  ".join(bad) if bad else f"ok: store oci-vault uses InstancePr
 sys.exit(1 if bad else 0)
 PY
 
+echo "== 3i. OCI service data wiring (GOP-13, ADR-0021 to ADR-0025)"
+python3 -I - "$OUT" <<'PY' || fail=1
+import glob, os, sys, yaml
+out = sys.argv[1]
+load = lambda f: [d for d in yaml.safe_load_all(open(f)) if d]
+bad = []
+names = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/oci/*/values.yaml"))
+# What External Secrets creates in shp-apps: Secret name -> keys
+secrets = {d["metadata"]["name"]: {i["secretKey"] for i in d["spec"]["data"]} for d in load(f"{out}/secrets-oci.yaml")
+           if d["kind"] == "ExternalSecret" and d["metadata"]["namespace"] == "shp-apps"}
+PRIVATE = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
+used = 0
+for name in names:
+    path = f"{out}/oci-svc-{name}.yaml"
+    if not os.path.exists(path): bad.append(f"{name}: not rendered by step 3g"); continue
+    docs = load(path)
+    text = open(path).read()
+    # No Azure identity, Key Vault CSI or JDBC plugin settings
+    for marker in ("azure.workload.identity", "SecretProviderClass", "secrets-store.csi", "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "authenticationPluginClassName", "AzurePostgresqlAuthenticationPlugin", "azurecr.io"):
+        if marker in text: bad.append(f"{name}: renders {marker!r}")
+    for d in docs:
+        pod = (d.get("spec", {}).get("template", {}).get("spec") if d["kind"] in ("Deployment", "Rollout") else None)
+        if not pod: continue
+        for c in pod["containers"] + pod.get("initContainers", []):
+            for e in c.get("env", []):
+                ref = e.get("valueFrom", {}).get("secretKeyRef")
+                if ref:
+                    used += 1
+                    if ref["name"] not in secrets: bad.append(f"{name}: {e['name']} reads Secret {ref['name']}, which shp-secrets does not create in shp-apps")
+                    elif ref["key"] not in secrets[ref["name"]]: bad.append(f"{name}: {e['name']} reads key {ref['key']} that Secret {ref['name']} does not have")
+                elif any(w in e["name"].upper() for w in ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY", "_KEY")) and e.get("value"):
+                    bad.append(f"{name}: {e['name']} carries a plaintext value")
+        if any("csi" in v for v in pod.get("volumes", [])): bad.append(f"{name}: mounts a CSI volume")
+    # Egress: per flow, no catch-all, azurite only for audit
+    for d in docs:
+        if d["kind"] != "NetworkPolicy": continue
+        for rule in d["spec"].get("egress") or []:
+            ports = [p.get("port") for p in rule.get("ports") or []]
+            for peer in rule.get("to") or [{}]:
+                block = peer.get("ipBlock")
+                if not peer:
+                    bad.append(f"{name}: an egress rule has no destination (every destination)")
+                if block and block["cidr"] in ("0.0.0.0/0", "::/0"):
+                    if ports != [443] or not PRIVATE <= set(block.get("except", [])): bad.append(f"{name}: broad egress {block['cidr']} must be port 443 only with private ranges excluded")
+                    if name not in ("document", "ai"): bad.append(f"{name}: Internet egress is only for document and ai")
+                elif block and block["cidr"] != "169.254.169.254/32" and ports != [443]: bad.append(f"{name}: egress to address range {block['cidr']}")
+                label = peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
+                if (label == "azurite" or 10000 in ports) and name != "audit": bad.append(f"{name}: egress to azurite")
+                if label == "postgresql-scheduling" and name != "scheduling": bad.append(f"{name}: egress to the scheduling database")
+                if label == "smtp" and name != "notification": bad.append(f"{name}: egress to smtp")
+    eg = next((d for d in docs if d["kind"] == "NetworkPolicy"), None)
+    if eg is None or not eg["spec"].get("egress"): bad.append(f"{name}: no egress allowlist")
+if "audit" in names and "azurite" not in open(f"{out}/oci-svc-audit.yaml").read(): bad.append("audit has no azurite egress")
+print("  " + ("\n  ".join(bad) if bad else f"ok: {len(names)} OCI services render; {used} secretEnv references exist in shp-apps; no Azure identity, CSI or JDBC plugin; no plaintext secret; no catch-all egress; azurite only for audit"))
+sys.exit(1 if bad else 0)
+PY
+
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)
 # Web app runtime config (JSON inside envs/<env>/web/values.yaml): login server and SPA client ID.
