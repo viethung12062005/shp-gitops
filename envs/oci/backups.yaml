@@ -1,0 +1,19 @@
+# Values of the off-VM backups (platform/charts/shp-backups) on the OCI k3d VM (GOP-18, ADR-0022, ADR-0025). None is a secret.
+# While the three backup fields are empty nothing renders; a partial configuration fails the render. Once they are set the
+# render also refuses an empty image.digest.
+# OCI Vault must hold these secrets before the bucket is configured (names only here): backup-age-public-key (public key,
+# the private key stays offline with the owner), backup-s3-access-key, backup-s3-secret-key (a customer secret key of a user
+# that may only write and list this bucket) and, with the Keycloak export, keycloak-admin-password.
+backup:
+  s3Endpoint: ""   # FILL IN: https://<object-storage-namespace>.compat.objectstorage.<region>.oraclecloud.com
+  bucket: ""       # FILL IN: bucket name
+  region: ""       # FILL IN: for example ap-singapore-1
+image:
+  repository: ""   # FILL IN: arm64 image with bash, postgresql-client 17, mongodb-database-tools, age, aws-cli v2, curl, jq
+  tag: ""
+  digest: ""       # FILL IN: sha256 digest of that image
+# The RabbitMQ definitions and the Keycloak realm export stay off until shp-brokers (management plugin, port 15672) and
+# shp-keycloak (ingress on 8080) admit the backup pods; the Keycloak realm is already inside the postgres-keycloak dump.
+jobs:
+  rabbitmq: { enabled: false }
+  keycloak-realm: { enabled: false }

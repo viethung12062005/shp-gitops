@@ -1,0 +1,100 @@
+{{- if include "shp-backups.configured" . }}
+{{- $image := printf "%s%s@%s" (required "image.repository is required once the bucket is configured" .Values.image.repository) (ternary (printf ":%s" .Values.image.tag) "" (ne (.Values.image.tag | toString) "")) (required "image.digest is required (sha256:...) once the bucket is configured" .Values.image.digest) }}
+{{- range $name, $j := .Values.jobs }}
+{{- if $j.enabled }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-{{ $name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "shp-backups.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ $j.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 540        # shorter than the 10 minutes between two schedules
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup-{{ $name }}
+            app.kubernetes.io/part-of: {{ $.Values.labelPartOf }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: {{- include "shp-backups.podSecurityContext" $ | nindent 12 }}
+          containers:
+            - name: backup
+              image: {{ $image }}
+              imagePullPolicy: IfNotPresent
+              command: [bash, /scripts/backup.sh]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              resources: {{- toYaml $.Values.resources | nindent 16 }}
+              env:
+                - { name: COMPONENT, value: {{ $name | quote }} }
+                - { name: KIND, value: {{ $j.kind | quote }} }
+                - { name: HOME, value: /tmp }
+                - { name: S3_ENDPOINT, value: {{ $.Values.backup.s3Endpoint | quote }} }
+                - { name: BUCKET, value: {{ $.Values.backup.bucket | quote }} }
+                - { name: AWS_DEFAULT_REGION, value: {{ $.Values.backup.region | quote }} }
+                - { name: KEEP_LOCAL, value: {{ $.Values.backup.keepLocal | quote }} }
+                - { name: HOURLY_DAYS, value: {{ $.Values.backup.retentionDays.hourly | quote }} }
+                - { name: DAILY_DAYS, value: {{ $.Values.backup.retentionDays.daily | quote }} }
+                - name: AGE_PUBLIC_KEY
+                  valueFrom: { secretKeyRef: { name: backup-credentials, key: age-public-key } }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: backup-credentials, key: s3-access-key } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: backup-credentials, key: s3-secret-key } }
+                {{- if eq $j.kind "postgres" }}
+                - { name: PGHOST, value: {{ $j.host | quote }} }
+                - { name: PGPORT, value: {{ $j.port | quote }} }
+                - { name: PGDATABASE, value: {{ $j.database | quote }} }
+                - { name: PGUSER, value: {{ $j.username | quote }} }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: {{ $j.passwordSecret.name }}, key: {{ $j.passwordSecret.key }} } }
+                {{- else if eq $j.kind "mongodb" }}
+                - { name: MONGO_HOST, value: {{ printf "%s:%v" $j.host $j.port | quote }} }
+                - { name: MONGO_REPLSET, value: {{ $j.replicaSet | quote }} }
+                - { name: MONGO_USER, value: {{ $j.username | quote }} }
+                - name: MONGO_PASSWORD
+                  valueFrom: { secretKeyRef: { name: {{ $j.passwordSecret.name }}, key: {{ $j.passwordSecret.key }} } }
+                {{- else if eq $j.kind "rabbitmq" }}
+                - { name: RABBITMQ_URL, value: {{ $j.url | quote }} }
+                - name: RABBITMQ_USER
+                  valueFrom: { secretKeyRef: { name: {{ $j.userSecret.name }}, key: {{ $j.userSecret.key }} } }
+                - name: RABBITMQ_PASSWORD
+                  valueFrom: { secretKeyRef: { name: {{ $j.passwordSecret.name }}, key: {{ $j.passwordSecret.key }} } }
+                {{- else if eq $j.kind "keycloak" }}
+                - { name: KC_URL, value: {{ $j.url | quote }} }
+                - { name: KC_REALM, value: {{ $j.realm | quote }} }
+                - { name: KC_ADMIN_USER, value: {{ $j.username | quote }} }
+                - name: KC_ADMIN_PASSWORD
+                  valueFrom: { secretKeyRef: { name: {{ $j.passwordSecret.name }}, key: {{ $j.passwordSecret.key }} } }
+                {{- end }}
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: backup
+              persistentVolumeClaim: { claimName: backup }
+            - name: scripts
+              configMap: { name: backup-script }
+            - name: tmp
+              emptyDir: { sizeLimit: 64Mi }
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: shp-backups
+description: Off-VM encrypted backups of the in-cluster data stores on OCI (GOP-18, ADR-0022)
+type: application
+version: 0.1.0

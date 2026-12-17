@@ -1,0 +1,17 @@
+{{- if include "shp-backups.configured" . }}
+# Newest local copies (backup.keepLocal per component); the local-path volume lives under /srv/shp on the VM.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-backups.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.storage.className }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
+{{- end }}

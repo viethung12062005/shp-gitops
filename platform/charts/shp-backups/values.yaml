@@ -1,0 +1,102 @@
+# Per-environment values live in envs/oci/backups.yaml (GOP-18). Only OCI uses this chart.
+# Secrets: never in this repo. External Secrets Operator copies the OCI Vault secrets named below (ADR-0025).
+namespace: data
+labelPartOf: shp-backups
+
+# OCI Object Storage through the S3 compatibility API. All three empty renders nothing (day-1 sync before the bucket exists);
+# a partial configuration fails the render. None is a secret.
+backup:
+  s3Endpoint: ""    # FILL IN: https://<object-storage-namespace>.compat.objectstorage.<region>.oraclecloud.com
+  bucket: ""        # FILL IN: bucket name (versioning on, lifecycle rule as a second guard, owned by Terraform)
+  region: ""        # FILL IN: for example ap-singapore-1 (the S3 signing region)
+  keepLocal: 6      # newest copies kept on the VM, per component (/srv/shp/backup is the local-path volume)
+  retentionDays:
+    hourly: 2       # hourly copies in the bucket (RPO <= 1 h, NFR-A4)
+    daily: 30       # one copy a day, the first successful run after 00:00 UTC
+
+# Tool image: bash, postgresql-client 17, mongodb-database-tools, age, aws-cli v2, curl, jq (linux/arm64). Pinned by digest; the
+# render refuses an empty digest once the bucket is configured.
+image:
+  repository: ""    # FILL IN: image that holds the tools above
+  tag: ""
+  digest: ""        # FILL IN: sha256 digest
+
+storage:
+  size: 2Gi
+  className: ""     # empty = the cluster default StorageClass (k3d local-path)
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 256Mi }
+
+externalSecret:
+  storeRef: { kind: ClusterSecretStore, name: oci-vault }
+  refreshInterval: 1h
+  # Names of OCI Vault secrets. The S3 key pair is dedicated to this bucket (write and list only).
+  ageKeySecret: backup-age-public-key        # public key only: the private key stays offline with the owner
+  s3AccessKeySecret: backup-s3-access-key
+  s3SecretKeySecret: backup-s3-secret-key
+  keycloakAdminSecret: keycloak-admin-password
+
+# One CronJob per entry, named backup-<key>. Hourly, ten minutes apart, concurrencyPolicy Forbid: one runs at a time.
+jobs:
+  postgres-scheduling:
+    enabled: true
+    kind: postgres
+    schedule: "5 * * * *"
+    host: postgresql-scheduling.data.svc.cluster.local
+    targetPod: postgresql-scheduling       # pod label app.kubernetes.io/name, for the NetworkPolicy
+    port: 5432
+    database: scheduling
+    username: scheduling
+    passwordSecret: { name: postgresql-scheduling, key: password }   # shp-data
+  postgres-keycloak:
+    enabled: true
+    kind: postgres
+    schedule: "15 * * * *"
+    host: postgresql-keycloak.data.svc.cluster.local
+    targetPod: postgresql-keycloak
+    port: 5432
+    database: keycloak
+    username: keycloak
+    passwordSecret: { name: postgresql-keycloak, key: password }     # shp-data
+  mongodb:
+    enabled: true
+    kind: mongodb
+    schedule: "25 * * * *"
+    host: mongodb-0.mongodb-headless.data.svc.cluster.local
+    targetPod: mongodb
+    port: 27017
+    replicaSet: rs0
+    username: root
+    passwordSecret: { name: mongodb, key: root-password }            # shp-data
+  # Needs the management plugin and port 15672 on RabbitMQ and an ingress rule for pods labelled
+  # app.kubernetes.io/component=backup in shp-brokers (not there yet). Enable together with that change.
+  rabbitmq:
+    enabled: false
+    kind: rabbitmq
+    schedule: "35 * * * *"
+    url: http://rabbitmq.data.svc.cluster.local:15672
+    podSelector: { app.kubernetes.io/name: rabbitmq }
+    port: 15672
+    userSecret: { name: rabbitmq, key: username }                    # shp-brokers
+    passwordSecret: { name: rabbitmq, key: password }
+  # Needs an ingress rule on 8080 for pods labelled app.kubernetes.io/component=backup in shp-keycloak (not there yet).
+  # The realm is also inside the postgres-keycloak dump; this export is the readable copy of the configuration.
+  keycloak-realm:
+    enabled: false
+    kind: keycloak
+    schedule: "45 * * * *"
+    url: http://keycloak.shp-iam.svc.cluster.local:8080
+    namespace: shp-iam
+    podSelector: { app.kubernetes.io/name: keycloak }
+    port: 8080
+    realm: shp
+    username: admin
+    passwordSecret: { name: backup-keycloak-admin, key: admin-password }   # ExternalSecret of this chart
+
+# Egress of the backup pods: DNS, the stores above, and HTTPS to the Object Storage endpoint. Private ranges and the metadata
+# endpoint (169.254.0.0/16, ADR-0025) are excluded from the HTTPS rule.
+networkPolicy:
+  dnsNamespace: kube-system
+  excludeCidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]

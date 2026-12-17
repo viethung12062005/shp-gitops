@@ -1,0 +1,42 @@
+{{- if include "shp-backups.configured" . }}
+# The data namespace is default-deny (shp-data). Backup pods may reach DNS, the stores they dump and HTTPS outside the
+# private ranges; the metadata endpoint 169.254.169.254 is inside an excluded range (ADR-0025). No ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-backups.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: backup } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }} } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    {{- range $name, $j := .Values.jobs }}
+    {{- if $j.enabled }}
+    {{- if eq $j.kind "rabbitmq" }}
+    - to:
+        - podSelector:
+            matchLabels: {{- toYaml $j.podSelector | nindent 14 }}
+      ports: [{ protocol: TCP, port: {{ $j.port }} }]
+    {{- else if eq $j.kind "keycloak" }}
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $j.namespace }} } }
+          podSelector:
+            matchLabels: {{- toYaml $j.podSelector | nindent 14 }}
+      ports: [{ protocol: TCP, port: {{ $j.port }} }]
+    {{- else }}
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ $j.targetPod }} } }
+      ports: [{ protocol: TCP, port: {{ $j.port }} }]
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toYaml .Values.networkPolicy.excludeCidrs | nindent 14 }}
+      ports: [{ protocol: TCP, port: 443 }]
+{{- end }}
