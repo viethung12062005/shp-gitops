@@ -84,4 +84,41 @@ spec:
           gatewayHTTPRoute:
             parentRefs: [ { name: shp-gateway, namespace: {{ .Values.appsNamespace }}, kind: Gateway } ]
 {{- end }}
+{{- if and $g.hostname $g.httpsRedirect }}
+---
+# GOP-21: HTTP -> HTTPS. The hostname makes this route win over the service routes (which name none) on the http
+# listener; the exact path of the cert-manager HTTP-01 route still wins over its "/" prefix.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+  namespace: {{ .Values.appsNamespace }}
+spec:
+  parentRefs: [ { name: shp-gateway, sectionName: http } ]
+  hostnames: [ {{ $g.hostname | quote }} ]
+  rules:
+    - matches: [ { path: { type: PathPrefix, value: / } } ]
+      filters:
+        - type: RequestRedirect
+          requestRedirect: { scheme: https, statusCode: 301 }
+{{- end }}
+{{- if $g.auditExportRoute.enabled }}
+---
+# GOP-21: audit export download. Through the gateway service (token check, rate limit), which forwards to audit; the
+# audit blob store gets no route. The longer prefix wins over the /api route of the gateway service.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: audit-exports
+  namespace: {{ .Values.appsNamespace }}
+spec:
+  parentRefs: [ { name: shp-gateway } ]
+  rules:
+    - matches: [ { path: { type: PathPrefix, value: /api/v1/audit/exports } } ]
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set: [ { name: Cache-Control, value: no-store } ]
+      backendRefs: [ { name: gateway, port: 80 } ]
+{{- end }}
 {{- end }}

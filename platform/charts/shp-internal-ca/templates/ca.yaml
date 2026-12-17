@@ -1,0 +1,46 @@
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: shp-selfsigned-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: shp-internal-root-ca
+  namespace: {{ .Values.caNamespace }}
+spec:
+  isCA: true
+  commonName: shp-internal-root-ca
+  secretName: shp-internal-root-ca
+  duration: 87600h      # 10 years
+  renewBefore: 8760h
+  # The key is kept on renewal, so certificates already issued still verify.
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Never }
+  usages: [cert sign, crl sign]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: shp-selfsigned-bootstrap }
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: shp-internal-ca
+spec:
+  ca:
+    secretName: shp-internal-root-ca
+{{- if .Values.trustBundle.enabled }}
+---
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: shp-internal-ca-bundle
+spec:
+  sources:
+    # trust-manager reads Secrets from its trust namespace, which must be caNamespace. Only the public certificate.
+    - secret: { name: shp-internal-root-ca, key: tls.crt }
+  target:
+    configMap: { key: ca.crt }
+    namespaceSelector:
+      matchExpressions:
+        - { key: kubernetes.io/metadata.name, operator: In, values: {{ toJson .Values.trustBundle.namespaces }} }
+{{- end }}

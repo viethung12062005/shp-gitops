@@ -1,0 +1,23 @@
+# Internal CA and server certificates (GOP-23). After the add-on CRDs (wave -3); the retry covers namespaces and CRDs
+# that do not exist yet on a first sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: internal-ca
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-internal-ca
+    helm:
+      valueFiles: [../../../envs/oci/internal-ca.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 20, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }

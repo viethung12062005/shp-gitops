@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2001,SC2015,SC2143,SC2231
 # Validate the GitOps repo: valid YAML, clusters/uat <-> prod differ only by environment name, render the base chart + 8 services x 2 environments,
 # kubeconform (with CRD schemas). Usage: tools/validate.sh [--strict]   (--strict: fail if any "FILL IN" placeholder is left empty)
 # Variable: TEMPLATES_DIR = a clone of shp-platform-templates (contains charts/microservice).
@@ -1276,6 +1277,43 @@ except (KeyError, ValueError, TypeError) as e:
 print("  " + ("; ".join(bad) if bad else "ok: clamav off by default; enabled renders PVC, non-root Deployment, Service 3310, and restricted NetworkPolicy"))
 sys.exit(bool(bad))
 PY_CLAMAV
+
+echo "== 3m. Internal CA (GOP-23) and public routes (GOP-21)"
+helm template internal-ca platform/charts/shp-internal-ca -f envs/oci/internal-ca.yaml > "$OUT/internal-ca.yaml" \
+  || { echo "  render failed: internal-ca"; fail=1; }
+helm template baseline platform/charts/shp-baseline -f envs/oci/platform.yaml \
+  --set gateway.hostname=shp.example.org,gateway.acmeEmail=ci@example.org > "$OUT/gateway-tls.yaml" \
+  || { echo "  render failed: baseline with a hostname"; fail=1; }
+kubeconform -strict -summary "${SCHEMAS[@]}" "$OUT/internal-ca.yaml" "$OUT/gateway-tls.yaml" || fail=1
+python3 -I - "$OUT" <<'PY_TLS' || fail=1
+import sys, yaml
+out = sys.argv[1]
+def load(path): return [d for d in yaml.safe_load_all(open(path)) if d]
+bad = []
+ca = load(out + "/internal-ca.yaml")
+certs = {(d["metadata"]["namespace"], d["metadata"]["name"]): d["spec"] for d in ca if d["kind"] == "Certificate"}
+issuers = {d["metadata"]["name"]: d["spec"] for d in ca if d["kind"] == "ClusterIssuer"}
+root = certs.pop(("cert-manager", "shp-internal-root-ca"), {})
+if not root.get("isCA") or root.get("issuerRef", {}).get("name") != "shp-selfsigned-bootstrap": bad.append("root CA certificate")
+if issuers.get("shp-internal-ca", {}).get("ca", {}).get("secretName") != root.get("secretName"): bad.append("ClusterIssuer shp-internal-ca")
+need = {"data": "postgresql-keycloak postgresql-scheduling mongodb redis rabbitmq azurite opensearch ollama mlflow",
+        "shp-iam": "keycloak", "monitoring": "prometheus", "observability": "loki tempo opentelemetry-collector"}
+for ns, names in need.items():
+    bad += [f"no certificate {ns}/{n}" for n in names.split() if (ns, n + "-tls") not in certs]
+for (ns, name), spec in certs.items():
+    if spec.get("renewBefore") != "720h" or spec.get("duration") != "2160h" or spec["issuerRef"]["name"] != "shp-internal-ca" \
+       or not any(h.endswith(f".{ns}.svc.cluster.local") for h in spec.get("dnsNames", [])):
+        bad.append(f"certificate {ns}/{name}: lifetime, issuer or DNS SAN")
+routes = {d["metadata"]["name"]: d["spec"] for d in load(out + "/gateway-tls.yaml") if d["kind"] == "HTTPRoute"}
+if "RequestRedirect" not in str(routes.get("https-redirect")): bad.append("no HTTP->HTTPS redirect")
+if not all(w in str(routes.get("audit-exports")) for w in ("/api/v1/audit/exports", "no-store")): bad.append("audit export route")
+web = yaml.safe_load(open("envs/oci/web/values.yaml"))
+conf = "".join(f["content"] for f in web["configFiles"] if f["path"] == "/etc/nginx/shp-security-headers.conf")
+if not all(w in conf for w in ("default-src 'self';", "objectstorage.ap-singapore-1.oraclecloud.com")): bad.append("web CSP")
+print("  " + ("; ".join(bad) if bad else "ok: CA, certificates, redirect, audit export route, web CSP"))
+sys.exit(bool(bad))
+PY_TLS
+shellcheck tools/verify-incluster-tls.sh || fail=1
 
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)

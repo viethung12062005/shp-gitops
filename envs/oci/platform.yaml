@@ -7,6 +7,8 @@ gateway:
   acmeServer: https://acme-v02.api.letsencrypt.org/directory
   acmeSolver: true          # admit the cert-manager HTTP-01 solver pod in shp-apps
   xffNumTrustedHops: 0      # nothing in front of the k3d load balancer
+  httpsRedirect: true       # GOP-21: once the hostname is set
+  auditExportRoute: { enabled: true }
   # One Envoy proxy behind the k3s service load balancer (GOP-14). Controller and proxy together: 100m, 384Mi, 640Mi.
   envoyProxy:
     enabled: true

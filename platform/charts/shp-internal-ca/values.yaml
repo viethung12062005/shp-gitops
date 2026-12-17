@@ -1,0 +1,28 @@
+# GOP-23, NFR-SEC3, ADR-0021. cert-manager's cluster resource namespace must be caNamespace (its default).
+caNamespace: cert-manager
+leaf:
+  duration: 2160h       # 90 days
+  renewBefore: 720h     # 30 days
+# trust-manager is not installed yet. Enabled, the chart renders a Bundle that copies the CA certificate into ConfigMap
+# shp-internal-ca-bundle of each listed namespace (docs/tls-and-routes.md).
+trustBundle:
+  enabled: false
+  namespaces: [data, shp-apps, shp-iam, monitoring, observability]
+# One server certificate each, in Secret <name>-tls (tls.crt, tls.key, ca.crt). `service` defaults to `name`.
+# A certificate only creates the Secret; the server must still be configured to use it.
+certificates:
+  - { name: postgresql-keycloak, namespace: data }
+  - { name: postgresql-scheduling, namespace: data }
+  - { name: mongodb, namespace: data, headless: mongodb-headless, clientAuth: true }
+  - { name: redis, namespace: data }
+  - { name: rabbitmq, namespace: data }
+  - { name: azurite, namespace: data }          # the audit blob store of this cluster (in the place of MinIO)
+  - { name: smtp, namespace: data }
+  - { name: opensearch, namespace: data }       # not deployed on OCI yet
+  - { name: ollama, namespace: data }           # not deployed on OCI yet
+  - { name: mlflow, namespace: data }           # not deployed on OCI yet
+  - { name: keycloak, namespace: shp-iam, headless: keycloak-headless }
+  - { name: prometheus, namespace: monitoring, service: kube-prometheus-stack-prometheus }
+  - { name: loki, namespace: observability }
+  - { name: tempo, namespace: observability }
+  - { name: opentelemetry-collector, namespace: observability }
