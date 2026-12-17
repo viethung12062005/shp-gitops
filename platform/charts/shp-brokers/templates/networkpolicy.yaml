@@ -1,0 +1,104 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brokers-default-deny
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brokers-rabbitmq
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+      ports: [{ protocol: TCP, port: 5672 }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+      ports: [{ protocol: TCP, port: 15692 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brokers-redis
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: scheduling } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: notification } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: clinical } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: ai } }
+      ports: [{ protocol: TCP, port: 6379 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brokers-azurite
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: azurite } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: audit } }
+      ports: [{ protocol: TCP, port: 10000 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+
+{{- if .Values.smtp.relayHost }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brokers-smtp
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: smtp } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: notification } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+      ports: [{ protocol: TCP, port: 1587 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [{ protocol: TCP, port: 587 }]
+{{- end }}
