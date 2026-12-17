@@ -1,6 +1,6 @@
 {{- range .Values.certificates }}
 {{- $c := . }}
-{{- $svc := .service | default .name }}
+{{- $svcs := prepend (.extraServices | default list) (.service | default .name) }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -19,10 +19,12 @@ spec:
     - client auth
     {{- end }}
   dnsNames:
-    - {{ $svc }}
-    - {{ $svc }}.{{ .namespace }}
-    - {{ $svc }}.{{ .namespace }}.svc
-    - {{ $svc }}.{{ .namespace }}.svc.cluster.local
+    {{- range $svcs }}
+    - {{ . }}
+    - {{ . }}.{{ $c.namespace }}
+    - {{ . }}.{{ $c.namespace }}.svc
+    - {{ . }}.{{ $c.namespace }}.svc.cluster.local
+    {{- end }}
     {{- with .headless }}
     - "*.{{ . }}"
     - "*.{{ . }}.{{ $c.namespace }}.svc"

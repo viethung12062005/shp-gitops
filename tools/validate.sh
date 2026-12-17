@@ -1296,7 +1296,7 @@ issuers = {d["metadata"]["name"]: d["spec"] for d in ca if d["kind"] == "Cluster
 root = certs.pop(("cert-manager", "shp-internal-root-ca"), {})
 if not root.get("isCA") or root.get("issuerRef", {}).get("name") != "shp-selfsigned-bootstrap": bad.append("root CA certificate")
 if issuers.get("shp-internal-ca", {}).get("ca", {}).get("secretName") != root.get("secretName"): bad.append("ClusterIssuer shp-internal-ca")
-need = {"data": "postgresql-keycloak postgresql-scheduling mongodb redis rabbitmq azurite opensearch ollama mlflow",
+need = {"data": "postgresql-keycloak postgresql-scheduling mongodb redis rabbitmq azurite smtp opensearch ollama mlflow",
         "shp-iam": "keycloak", "monitoring": "prometheus", "observability": "loki tempo opentelemetry-collector"}
 for ns, names in need.items():
     bad += [f"no certificate {ns}/{n}" for n in names.split() if (ns, n + "-tls") not in certs]
@@ -1304,6 +1304,9 @@ for (ns, name), spec in certs.items():
     if spec.get("renewBefore") != "720h" or spec.get("duration") != "2160h" or spec["issuerRef"]["name"] != "shp-internal-ca" \
        or not any(h.endswith(f".{ns}.svc.cluster.local") for h in spec.get("dnsNames", [])):
         bad.append(f"certificate {ns}/{name}: lifetime, issuer or DNS SAN")
+prom = certs.get(("monitoring", "prometheus-tls"), {}).get("dnsNames", [])
+for svc in ("prometheus", "kube-prometheus-stack-prometheus"):
+    if f"{svc}.monitoring.svc.cluster.local" not in prom: bad.append(f"prometheus certificate has no SAN for Service {svc}")
 routes = {d["metadata"]["name"]: d["spec"] for d in load(out + "/gateway-tls.yaml") if d["kind"] == "HTTPRoute"}
 if "RequestRedirect" not in str(routes.get("https-redirect")): bad.append("no HTTP->HTTPS redirect")
 if not all(w in str(routes.get("audit-exports")) for w in ("/api/v1/audit/exports", "no-store")): bad.append("audit export route")
