@@ -2,9 +2,26 @@
 # digests are pinned (linux/arm64); the chart refuses to render while one is empty. None is a secret.
 # OCI Vault must hold these secrets before the first sync (names only here): keycloak-db-password (shared with Keycloak),
 # scheduling-db-password, mongodb-root-password, mongodb-keyfile.
+# Backup pods (platform/charts/shp-backups, GOP-18) may open each database. A list replaces the chart default, so the
+# application clients are repeated here.
 postgresql:
   image:
     digest: "sha256:1028ec6649ae330d1241adea250c7ce84abaaf13e4f38ce5e422431f42c48ee7"  # docker.io/library/postgres:17.5 (linux/arm64)
+  instances:
+    keycloak:
+      clients:
+        - namespace: shp-iam
+          podSelector: { app.kubernetes.io/name: keycloak }
+        - { namespace: data, podSelector: { app.kubernetes.io/component: backup } }
+    scheduling:
+      clients:
+        - namespace: shp-apps
+          podSelector: {}                       # TODO: narrow to the scheduling pods once their labels are confirmed (see shp-data values)
+        - { namespace: data, podSelector: { app.kubernetes.io/component: backup } }
 mongodb:
   image:
     digest: "sha256:a76cbb4d4f8410d918acd7864851d989dc098a302f08130272431f687d71ff07"  # docker.io/library/mongo:8.0.4 (linux/arm64)
+  clients:
+    - namespace: shp-apps
+      podSelector: {}                           # TODO: narrow to the services that use MongoDB (see shp-data values)
+    - { namespace: data, podSelector: { app.kubernetes.io/component: backup } }

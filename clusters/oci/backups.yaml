@@ -1,0 +1,24 @@
+# Encrypted off-VM backups of the in-cluster data stores (GOP-18, ADR-0022): hourly CronJobs in namespace data that send
+# age-encrypted dumps to OCI Object Storage. Renders nothing until backup.s3Endpoint, backup.bucket and backup.region are
+# filled in (envs/oci/backups.yaml), so the first sync does not wait for the bucket. Needs External Secrets Operator and the
+# ClusterSecretStore oci-vault (GOP-16), and the database Secrets of shp-data.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: backups
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: data
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-backups
+    helm:
+      valueFiles: [../../../envs/oci/backups.yaml]
+  destination: { server: https://kubernetes.default.svc, namespace: data }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 10, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }   # wait for the ExternalSecret CRDs
