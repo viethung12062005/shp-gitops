@@ -1203,6 +1203,8 @@ try:
     if dep.get("replicas") != 1:
         bad.append(f"Deployment clamav replicas is {dep.get('replicas')!r}, expected 1")
     pod = dep["template"]["spec"]
+    if pod.get("automountServiceAccountToken") is not False:
+        bad.append("Deployment clamav pod must set automountServiceAccountToken: false")
     pod_sc = pod.get("securityContext") or {}
     if pod_sc.get("runAsNonRoot") is not True or not pod_sc.get("runAsUser"):
         bad.append("Deployment clamav pod securityContext must enforce non-root")
@@ -1213,6 +1215,8 @@ try:
     if len(containers) != 1:
         bad.append(f"Deployment clamav expected 1 container, got {len(containers)}")
     for c in containers:
+        if c.get("command") != ["/init-unprivileged"]:
+            bad.append(f"container {c.get('name')}: command must be ['/init-unprivileged']")
         if not re.search(r"@sha256:[0-9a-f]{64}$", c.get("image", "")):
             bad.append(f"container {c.get('name')}: image not pinned by @sha256: digest")
         if not ((c.get("resources") or {}).get("limits") or {}).get("memory"):
@@ -1250,6 +1254,23 @@ try:
             bad.append(f"NetworkPolicy clamav has unexpected egress rule: {r}")
     if (dns, https) != (1, 1):
         bad.append(f"NetworkPolicy clamav egress counts (dns, https) = {(dns, https)}, expected (1, 1)")
+    doc_np_path = os.path.join(out, "oci-svc-document.yaml")
+    if os.path.exists(doc_np_path):
+        doc_egress = [r for d in load("oci-svc-document.yaml") if d.get("kind") == "NetworkPolicy" for r in (d.get("spec") or {}).get("egress") or []]
+    else:
+        with open("envs/oci/document/values.yaml") as f:
+            doc_egress = ((yaml.safe_load(f) or {}).get("networkPolicy") or {}).get("egress") or []
+    has_clamav_egress = any(
+        any(p.get("port") == 3310 and p.get("protocol", "TCP") == "TCP" for p in r.get("ports") or [])
+        and any(
+            ((peer.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == "data"
+            and ((peer.get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/name") == "clamav"
+            for peer in r.get("to") or []
+        )
+        for r in doc_egress
+    )
+    if not has_clamav_egress:
+        bad.append("document NetworkPolicy must allow TCP 3310 egress to data/clamav")
 except (KeyError, ValueError, TypeError) as e:
     bad.append(str(e))
 print("  " + ("; ".join(bad) if bad else "ok: clamav off by default; enabled renders PVC, non-root Deployment, Service 3310, and restricted NetworkPolicy"))

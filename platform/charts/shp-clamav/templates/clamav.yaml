@@ -53,6 +53,7 @@ spec:
         - name: clamav
           image: "{{ .Values.image.repository }}{{ if .Values.image.tag }}:{{ .Values.image.tag }}{{ end }}@{{ $digest }}"
           imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          command: ["/init-unprivileged"]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

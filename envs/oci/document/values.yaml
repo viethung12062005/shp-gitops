@@ -57,6 +57,12 @@ networkPolicy:
           podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
       ports:
         - { port: 5672, protocol: TCP }
+    # ClamAV (antivirus scan daemon, when enabled)
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: clamav } }
+      ports:
+        - { port: 3310, protocol: TCP }
     # HTTPS to the Internet (OCI Object Storage / LLM provider): never private ranges nor the metadata address.
     - to:
         - ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] }
