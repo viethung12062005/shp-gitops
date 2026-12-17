@@ -91,6 +91,12 @@ for missing in 0 1 2 3 4; do
   if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with a missing field"; fail=1; fi
 done
 if helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
+# GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
+CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
+helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }
+if grep -qvE '^(#|---|\s*$)' "$OUT/clamav-oci-empty.yaml"; then echo "  clamav renders objects when disabled by default"; fail=1; fi
+helm template "${CLAMAV_OCI[@]}" --set enabled=true > "$OUT/clamav-oci.yaml" || { echo "  clamav enabled render failed"; fail=1; }
+if helm template "${CLAMAV_OCI[@]}" --set enabled=true --set image.digest="" >/dev/null 2>&1; then echo "  clamav renders without an image digest"; fail=1; fi
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
 helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
@@ -1175,6 +1181,101 @@ except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
 print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
 sys.exit(bool(bad))
 PY_AUDIT
+
+echo "== 3l. Optional ClamAV malware scanner (GOP-22)"
+python3 -I - "$OUT" <<'PY_CLAMAV' || fail=1
+import os, re, sys, yaml
+out = sys.argv[1]
+def load(name):
+    with open(os.path.join(out, name)) as f: return [d for d in yaml.safe_load_all(f) if d]
+bad = []
+if load("clamav-oci-empty.yaml"):
+    bad.append("default clamav configuration must render 0 objects")
+docs = load("clamav-oci.yaml")
+def one(kind, name):
+    items = [d for d in docs if d.get("kind") == kind]
+    if len(items) != 1 or items[0].get("metadata", {}).get("name") != name:
+        raise ValueError(f"expected exactly 1 {kind} named {name!r}, got {[d.get('metadata', {}).get('name') for d in items]}")
+    return items[0]
+try:
+    one("PersistentVolumeClaim", "clamav-signatures")
+    dep = one("Deployment", "clamav")["spec"]
+    if dep.get("replicas") != 1:
+        bad.append(f"Deployment clamav replicas is {dep.get('replicas')!r}, expected 1")
+    pod = dep["template"]["spec"]
+    if pod.get("automountServiceAccountToken") is not False:
+        bad.append("Deployment clamav pod must set automountServiceAccountToken: false")
+    pod_sc = pod.get("securityContext") or {}
+    if pod_sc.get("runAsNonRoot") is not True or not pod_sc.get("runAsUser"):
+        bad.append("Deployment clamav pod securityContext must enforce non-root")
+    pvc_vols = {v["name"] for v in pod.get("volumes") or [] if (v.get("persistentVolumeClaim") or {}).get("claimName") == "clamav-signatures"}
+    if not pvc_vols:
+        bad.append("Deployment clamav does not declare PVC volume clamav-signatures")
+    containers = pod.get("containers") or []
+    if len(containers) != 1:
+        bad.append(f"Deployment clamav expected 1 container, got {len(containers)}")
+    for c in containers:
+        if c.get("command") != ["/init-unprivileged"]:
+            bad.append(f"container {c.get('name')}: command must be ['/init-unprivileged']")
+        if not re.search(r"@sha256:[0-9a-f]{64}$", c.get("image", "")):
+            bad.append(f"container {c.get('name')}: image not pinned by @sha256: digest")
+        if not ((c.get("resources") or {}).get("limits") or {}).get("memory"):
+            bad.append(f"container {c.get('name')}: resources.limits.memory is not set")
+        c_sc = c.get("securityContext") or {}
+        if c_sc.get("allowPrivilegeEscalation") is not False or "ALL" not in (c_sc.get("capabilities") or {}).get("drop", []):
+            bad.append(f"container {c.get('name')}: container securityContext must disallow privilege escalation and drop ALL")
+        if not any(p.get("containerPort") == 3310 for p in c.get("ports") or []):
+            bad.append(f"container {c.get('name')}: missing containerPort 3310")
+        if not any(m.get("name") in pvc_vols and m.get("mountPath") == "/var/lib/clamav" for m in c.get("volumeMounts") or []):
+            bad.append(f"container {c.get('name')}: PVC clamav-signatures not mounted at /var/lib/clamav")
+    svc = one("Service", "clamav")["spec"]
+    if svc.get("type", "ClusterIP") != "ClusterIP" or not any(p.get("port") == 3310 for p in svc.get("ports") or []):
+        bad.append("Service clamav must be ClusterIP exposing port 3310")
+    policy = one("NetworkPolicy", "clamav")["spec"]
+    expected_ingress = [{
+        "from": [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "shp-apps"}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "document"}},
+        }],
+        "ports": [{"protocol": "TCP", "port": 3310}],
+    }]
+    if policy.get("ingress") != expected_ingress:
+        bad.append("NetworkPolicy clamav ingress must allow only TCP 3310 from shp-apps/document")
+    EXCLUDED = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
+    dns = https = 0
+    for r in policy.get("egress") or []:
+        to = r.get("to") or []
+        ports = sorted((p.get("protocol"), p.get("port")) for p in r.get("ports") or [])
+        if ports == [("TCP", 53), ("UDP", 53)] and len(to) == 1 and "ipBlock" not in to[0] and ((to[0].get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == "kube-system":
+            dns += 1
+        elif ports == [("TCP", 443)] and len(to) == 1 and set(to[0]) == {"ipBlock"} and to[0]["ipBlock"].get("cidr") == "0.0.0.0/0" and EXCLUDED <= set(to[0]["ipBlock"].get("except") or []):
+            https += 1
+        else:
+            bad.append(f"NetworkPolicy clamav has unexpected egress rule: {r}")
+    if (dns, https) != (1, 1):
+        bad.append(f"NetworkPolicy clamav egress counts (dns, https) = {(dns, https)}, expected (1, 1)")
+    doc_np_path = os.path.join(out, "oci-svc-document.yaml")
+    if os.path.exists(doc_np_path):
+        doc_egress = [r for d in load("oci-svc-document.yaml") if d.get("kind") == "NetworkPolicy" for r in (d.get("spec") or {}).get("egress") or []]
+    else:
+        with open("envs/oci/document/values.yaml") as f:
+            doc_egress = ((yaml.safe_load(f) or {}).get("networkPolicy") or {}).get("egress") or []
+    has_clamav_egress = any(
+        any(p.get("port") == 3310 and p.get("protocol", "TCP") == "TCP" for p in r.get("ports") or [])
+        and any(
+            ((peer.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == "data"
+            and ((peer.get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/name") == "clamav"
+            for peer in r.get("to") or []
+        )
+        for r in doc_egress
+    )
+    if not has_clamav_egress:
+        bad.append("document NetworkPolicy must allow TCP 3310 egress to data/clamav")
+except (KeyError, ValueError, TypeError) as e:
+    bad.append(str(e))
+print("  " + ("; ".join(bad) if bad else "ok: clamav off by default; enabled renders PVC, non-root Deployment, Service 3310, and restricted NetworkPolicy"))
+sys.exit(bool(bad))
+PY_CLAMAV
 
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)

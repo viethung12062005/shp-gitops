@@ -1,0 +1,22 @@
+# Optional ClamAV malware scanner for document uploads (GOP-22): Deployment, Service and NetworkPolicy in namespace data.
+# Renders nothing while enabled: false in envs/oci/clamav.yaml (default on the single-node OCI VM for memory budget).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clamav
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: data
+  source:
+    repoURL: https://github.com/viethung12062005/shp-gitops.git
+    targetRevision: main
+    path: platform/charts/shp-clamav
+    helm:
+      valueFiles: [../../../envs/oci/clamav.yaml]
+  destination: { server: https://kubernetes.default.svc, namespace: data }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 10, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }

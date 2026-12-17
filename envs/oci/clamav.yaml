@@ -1,0 +1,4 @@
+# Values of the optional ClamAV malware scanner (platform/charts/shp-clamav) on the OCI k3d VM (GOP-22). None is a secret.
+# ClamAV is disabled by default on the first single-node OCI deployment (memory budget); set enabled: true when ready
+# to deploy it alongside the document service.
+enabled: false
