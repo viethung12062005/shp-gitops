@@ -1,0 +1,5 @@
+apiVersion: v2
+name: shp-internal-ca
+description: Internal CA of the cluster and the server certificates of its workloads and data stores (GOP-23)
+type: application
+version: 0.1.0

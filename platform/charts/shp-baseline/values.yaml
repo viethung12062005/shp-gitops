@@ -31,6 +31,10 @@ gateway:
     enabled: false
     replicas: 1
     resources: {}
+  # GOP-21, both off by default; envs/oci/platform.yaml turns them on. httpsRedirect applies only with a hostname.
+  httpsRedirect: false
+  auditExportRoute:
+    enabled: false
   clientTrafficPolicy:
     # Needs the Envoy Gateway CRDs (platform/addons/envoy-gateway, installed by the platform ApplicationSet).
     enabled: true

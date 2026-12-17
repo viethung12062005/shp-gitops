@@ -15,6 +15,19 @@ configFiles:
   - path: /usr/share/nginx/html/config.json
     content: |
       {"authMode": "oidc", "authority": "", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
+  # GOP-21: replaces the image's header file (web/nginx-security-headers.conf in the application repository; keep both
+  # in step). Only connect-src differs: direct presigned PUT/GET to the S3-compatible endpoint of ap-singapore-1 (the one
+  # document uses). A CSP wildcard is valid only as the leftmost label, so the region is spelled out.
+  - path: /etc/nginx/shp-security-headers.conf
+    content: |
+      add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://*.compat.objectstorage.ap-singapore-1.oraclecloud.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+      add_header X-Content-Type-Options nosniff always;
+      add_header X-Frame-Options DENY always;
+      add_header Referrer-Policy no-referrer always;
+      add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+      add_header Cross-Origin-Opener-Policy same-origin always;
+      add_header Cross-Origin-Resource-Policy same-origin always;
+      add_header Cross-Origin-Embedder-Policy require-corp always;
 resources:
   requests: { cpu: 10m, memory: 32Mi }
   limits: { memory: 64Mi }
