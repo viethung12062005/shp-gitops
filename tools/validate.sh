@@ -1012,7 +1012,19 @@ def one(kind):
     if len(items) != 1: raise ValueError(f"expected one {kind}")
     return items[0]
 try:
-    job = one("CronJob")["spec"]
+    jobs = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "CronJob"}
+    if set(jobs) != {"audit-immutable-copy", "audit-immutable-verify"}: raise ValueError("expected both audit CronJobs")
+    job = jobs["audit-immutable-copy"]["spec"]
+    verify_job = jobs["audit-immutable-verify"]["spec"]
+    if verify_job.get("schedule") != "0 3 * * *" or verify_job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect verification schedule or concurrency")
+    copy_template = job["jobTemplate"]["spec"]["template"]
+    verify_template = verify_job["jobTemplate"]["spec"]["template"]
+    import copy
+    normalized = copy.deepcopy(verify_template)
+    env = normalized["spec"]["containers"][0]["env"]
+    if env.count({"name": "VERIFY_FULL_BUCKET", "value": "true"}) != 1: bad.append("verification job must enable full bucket verification")
+    else: env.remove({"name": "VERIFY_FULL_BUCKET", "value": "true"})
+    if normalized != copy_template: bad.append("verification job pod must match copy job pod")
     if job.get("schedule") != "*/10 * * * *" or job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect schedule or concurrency")
     pod = job["jobTemplate"]["spec"]["template"]["spec"]
     sec = pod["securityContext"]
@@ -1030,6 +1042,29 @@ try:
     if policy.get("podSelector", {}).get("matchLabels") != {"app.kubernetes.io/name": "audit-immutable-copy"} or policy.get("egress") != expected or policy.get("ingress"): bad.append("network policy differs from the restricted allowlist")
     with open("platform/charts/shp-audit-copy/files/copy-audit.sh", encoding="utf-8") as f:
         script = f.read()
+    # Exercise real chain validation, including skipped sequence numbers and corruption.
+    import hashlib, json
+    namespace = {"__name__": "audit_test"}
+    exec(script.split("<<'PYTHON'\n", 1)[1].rsplit("\nPYTHON", 1)[0], namespace)
+    first = "v1/2026/01/01/00/node-1.ndjson"
+    third = "v1/2026/01/01/00/node-3.ndjson"
+    def batch(prev, prev_hash):
+        body = b'{"event":1}\n'
+        header = json.dumps({"type": "batch-header", "prevBatch": prev, "prevHash": prev_hash, "count": 1}).encode() + b"\n"
+        return (header + body, {"batchhash": hashlib.sha256(prev_hash.encode() + body).hexdigest()})
+    genesis = batch(None, "0" * 64)
+    linked = batch(first, genesis[1]["batchhash"])
+    batches = {first: genesis, third: linked}
+    namespace["verify_existing_genesis"](batches, batches.__getitem__)
+    namespace["verify_full_bucket"](batches, batches.__getitem__)
+    for invalid in (batch(first, "f" * 64), batch("v1/2026/01/01/00/node-2.ndjson", genesis[1]["batchhash"]), (linked[0] + b"tampered", linked[1])):
+        broken = {first: genesis, third: invalid}
+        try:
+            namespace["verify_full_bucket"](broken, broken.__getitem__)
+        except (RuntimeError, ValueError):
+            pass
+        else:
+            bad.append("full verification accepted a tampered or forked chain")
     if not re.search(r'az\([^)]*"list"[^)]*"--num-results"\s*,\s*"\*"', script):
         bad.append("copy-audit.sh must pass --num-results '*' to az storage blob list")
     az_download = re.search(r'az_run\([^)]*"download"[^)]*"--if-match"[^)]*allowed\s*=\s*True', script, re.DOTALL)

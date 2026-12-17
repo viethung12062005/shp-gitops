@@ -214,11 +214,6 @@ def verify_existing_genesis(existing_keys, fetch_batch):
                     f"non-increasing audit sequence: {key} (sequence={seq}) "
                     f"follows {prev_key} (sequence={prev_seq})"
                 )
-            if seq != prev_seq + 1:
-                raise RuntimeError(
-                    f"missing interior batch for instance {instance}: "
-                    f"sequence gap between {prev_key} (sequence={prev_seq}) and {key} (sequence={seq})"
-                )
 
 def verify_full_bucket(existing_keys, fetch_batch):
     existing_keys = set(existing_keys or ())

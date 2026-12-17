@@ -1,12 +1,14 @@
 {{- if include "shp-audit-copy.configured" . }}
+{{- range $verify := list false true }}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: audit-immutable-copy
-  namespace: {{ .Values.namespace }}
-  labels: {{- include "shp-audit-copy.labels" . | nindent 4 }}
+  name: {{ if $verify }}audit-immutable-verify{{ else }}audit-immutable-copy{{ end }}
+  namespace: {{ $.Values.namespace }}
+  labels: {{- include "shp-audit-copy.labels" $ | nindent 4 }}
 spec:
-  schedule: "*/10 * * * *"
+  schedule: {{ if $verify }}{{ $.Values.verifySchedule | default "0 3 * * *" | quote }}{{ else }}"*/10 * * * *"{{ end }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 600
@@ -18,7 +20,7 @@ spec:
       activeDeadlineSeconds: 540
       template:
         metadata:
-          labels: {{- include "shp-audit-copy.labels" . | nindent 12 }}
+          labels: {{- include "shp-audit-copy.labels" $ | nindent 12 }}
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
@@ -30,19 +32,22 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: audit-copy
-              image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
+              image: {{ printf "%s@%s" $.Values.image.repository $.Values.image.digest | quote }}
               imagePullPolicy: IfNotPresent
               command: [bash, /scripts/copy-audit.sh]
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities: { drop: [ALL] }
-              resources: {{- toYaml .Values.resources | nindent 16 }}
+              resources: {{- toYaml $.Values.resources | nindent 16 }}
               env:
+                {{- if $verify }}
+                - { name: VERIFY_FULL_BUCKET, value: "true" }
+                {{- end }}
                 - { name: HOME, value: /tmp }
-                - { name: S3_ENDPOINT, value: {{ .Values.s3.endpoint | quote }} }
-                - { name: S3_BUCKET, value: {{ .Values.s3.bucket | quote }} }
-                - { name: AWS_DEFAULT_REGION, value: {{ .Values.s3.region | quote }} }
+                - { name: S3_ENDPOINT, value: {{ $.Values.s3.endpoint | quote }} }
+                - { name: S3_BUCKET, value: {{ $.Values.s3.bucket | quote }} }
+                - { name: AWS_DEFAULT_REGION, value: {{ $.Values.s3.region | quote }} }
                 - name: AZURE_STORAGE_ACCOUNT
                   valueFrom: { secretKeyRef: { name: audit-copy-credentials, key: azurite-audit-account } }
                 - name: AZURE_STORAGE_KEY
@@ -59,4 +64,5 @@ spec:
               configMap: { name: audit-copy-script }
             - name: tmp
               emptyDir: { sizeLimit: 64Mi }
+{{- end }}
 {{- end }}
