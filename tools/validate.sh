@@ -38,6 +38,21 @@ DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
 helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
 if helm template "${DATA_OCI[@]}" --set postgresql.image.digest="" --set mongodb.image.digest="" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
+# OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
+# any partial config must fail (step 3h).
+SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
+SECRETS_DUMMY=(oci.vaultOcid=ocid1.vault.oc1.ap-singapore-1.dummy oci.compartmentOcid=ocid1.compartment.oc1..dummy oci.region=ap-singapore-1)
+helm template "${SECRETS_OCI[@]}" > "$OUT/secrets-oci-empty.yaml" \
+  || { echo "  render failed: secrets oci (all three fields empty)"; fail=1; }
+helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[0]}" --set "${SECRETS_DUMMY[1]}" --set "${SECRETS_DUMMY[2]}" > "$OUT/secrets-oci.yaml" \
+  || { echo "  render failed: secrets oci (full config)"; fail=1; }
+for missing in 0 1 2; do   # two set, one empty
+  sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${SECRETS_DUMMY[$i]}"); done
+  if helm template "${SECRETS_OCI[@]}" "${sets[@]}" > /dev/null 2>&1; then echo "  secrets oci renders with ${SECRETS_DUMMY[$missing]%%=*} empty"; fail=1; fi
+done
+for only in 0 1 2; do   # one set, two empty
+  if helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
+done
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
 helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
@@ -551,8 +566,133 @@ print("  " + ("\n  ".join(bad) if bad else "ok: 3 StatefulSets with PVCs, Cluste
 sys.exit(1 if bad else 0)
 PY
 
+echo "== 3h. OCI Vault, External Secrets Operator and the metadata endpoint (GOP-16, ADR-0025)"
+python3 -I - "$OUT" "$STRICT" <<'PY' || fail=1
+import glob, ipaddress, os, sys, yaml
+out = sys.argv[1]
+IMDS = ipaddress.ip_address("169.254.169.254")
+bad = []
+def load(path): return [d for d in yaml.safe_load_all(open(path)) if d]
+secrets, data, brokers, kc = load(f"{out}/secrets-oci.yaml"), load(f"{out}/data-oci.yaml"), load(f"{out}/brokers-oci.yaml"), load(f"{out}/keycloak-oci.yaml")
+secrets_empty = load(f"{out}/secrets-oci-empty.yaml")
+of = lambda docs, kind: [d for d in docs if d["kind"] == kind]
+
+# 0. Committed envs/oci/secrets.yaml (all three fields empty): only the operator NetworkPolicy renders
+for kind in ("ClusterSecretStore", "ExternalSecret"):
+    if of(secrets_empty, kind): bad.append(f"empty oci config renders {kind} objects")
+empty_np = sorted((d["metadata"]["namespace"], d["metadata"]["name"]) for d in of(secrets_empty, "NetworkPolicy"))
+if empty_np != [("external-secrets", "external-secrets")]: bad.append(f"empty oci config must render only the external-secrets NetworkPolicy, got {empty_np}")
+
+# 1. The store: instance principal, no credential
+stores = of(secrets, "ClusterSecretStore")
+if [s["metadata"]["name"] for s in stores] != ["oci-vault"]: bad.append("expected exactly one ClusterSecretStore oci-vault")
+else:
+    oracle = stores[0]["spec"]["provider"]["oracle"]
+    if oracle.get("principalType") != "InstancePrincipal": bad.append(f"oci-vault principalType is {oracle.get('principalType')}")
+    if "auth" in oracle: bad.append("oci-vault carries an auth block (API key reference)")
+    for field in ("vault", "region", "compartment"):
+        if not oracle.get(field): bad.append(f"oci-vault has no {field}")
+
+# 2. ExternalSecrets: names only, one store, one hour, no overlap with shp-data and shp-keycloak
+external = of(secrets, "ExternalSecret")
+mine = [(d["metadata"]["namespace"], d["metadata"]["name"]) for d in external]
+if len(set(mine)) != len(mine): bad.append("duplicate ExternalSecret in shp-secrets")
+for other, label in ((data, "shp-data"), (brokers, "shp-brokers"), (kc, "shp-keycloak")):
+    for d in of(other, "ExternalSecret"):
+        ref = d["spec"]["secretStoreRef"]
+        if (ref["kind"], ref["name"]) != ("ClusterSecretStore", "oci-vault"): bad.append(f"{label}: {d['metadata']['name']} does not use ClusterSecretStore oci-vault")
+        target = d["spec"].get("target", {}).get("name", d["metadata"]["name"])
+        for ns, name in mine:
+            if name == target and ns == d["metadata"].get("namespace"): bad.append(f"{label} and shp-secrets both create Secret {ns}/{name}")
+for d in external:
+    spec, name = d["spec"], d["metadata"]["name"]
+    if spec["refreshInterval"] != "1h": bad.append(f"{name}: refreshInterval is {spec['refreshInterval']}")
+    if (spec["secretStoreRef"]["kind"], spec["secretStoreRef"]["name"]) != ("ClusterSecretStore", "oci-vault"): bad.append(f"{name}: not the oci-vault store")
+    for item in spec["data"]:
+        if set(item) != {"secretKey", "remoteRef"} or set(item["remoteRef"]) != {"key"}: bad.append(f"{name}: data entry is not a plain Vault reference: {sorted(item)}")
+need = {("monitoring", "grafana-admin"): {"admin-user", "admin-password"}, ("shp-apps", "shp-clinical-keys"): {"national-id-enc-key", "national-id-hash-key"},
+        ("shp-apps", "shp-object-storage"): {"s3-access-key", "s3-secret-key"}, ("shp-apps", "shp-llm-credentials"): {"llm-api-key"},
+        ("shp-apps", "shp-backup-keys"): {"backup-age-public-key"}, ("data", "redis-credentials"): {"redis-password"},
+        ("data", "rabbitmq-credentials"): {"rabbitmq-default-user", "rabbitmq-default-pass"},
+        ("data", "azurite-audit-credentials"): {"azurite-audit-account", "azurite-audit-key"},
+        ("data", "smtp-relay-credentials"): {"smtp-relay-username", "smtp-relay-password"},
+        ("shp-iam", "keycloak-client-secrets"): {f"svc-{s}" for s in ("gateway", "scheduling", "clinical", "document", "notification", "audit", "ai", "ml")}}
+found = {(d["metadata"]["namespace"], d["metadata"]["name"]): {i["secretKey"] for i in d["spec"]["data"]} for d in external}
+for key, keys in need.items():
+    if found.get(key) != keys: bad.append(f"ExternalSecret {key[0]}/{key[1]}: keys {sorted(found.get(key, []))}, expected {sorted(keys)}")
+
+# 3. No plaintext: no Secret object, no inline value anywhere in the render
+if of(secrets, "Secret"): bad.append("a Secret is rendered by shp-secrets")
+text = open(f"{out}/secrets-oci.yaml").read()
+for marker in ("stringData", "PRIVATE KEY", "AGE-SECRET-KEY", "accessKey", "secretKey: |"):
+    if marker in text: bad.append(f"shp-secrets render contains {marker!r}")
+if "fingerprint" in text.lower() or "privatekey" in text.lower(): bad.append("shp-secrets render names an API key credential")
+
+# 4. The metadata endpoint: only External Secrets Operator may allow it
+def port_hits(p):
+    port = p.get("port", 80)
+    if port == "http": return True
+    if not isinstance(port, int): return False
+    return port <= 80 <= p.get("endPort", port)
+def covers(rule):
+    ports = rule.get("ports")
+    if ports and not any(port_hits(p) for p in ports): return False
+    if not rule.get("to"): return True        # no destination: every destination
+    for peer in rule["to"]:
+        block = peer.get("ipBlock")
+        if block is None:
+            # podSelector: {} and namespaceSelector: {} select pods, never an address outside the cluster pod network;
+            # only a peer with no selector at all means every destination
+            if "namespaceSelector" not in peer and "podSelector" not in peer: return True
+            continue
+        if IMDS in ipaddress.ip_network(block["cidr"], strict=False) and not any(IMDS in ipaddress.ip_network(e, strict=False) for e in block.get("except", [])):
+            return True
+    return False
+policies = []
+for f in sorted(glob.glob(f"{out}/*.yaml")):          # not out/addons: those charts are third-party and are not workloads of ours
+    policies += [d for d in load(f) if d["kind"] == "NetworkPolicy"]
+my = {(d["metadata"]["namespace"], d["metadata"]["name"]): d["spec"] for d in of(secrets, "NetworkPolicy")}
+for d in policies:
+    ns = d["metadata"].get("namespace")
+    if ns == "external-secrets": continue
+    for rule in d["spec"].get("egress") or []:
+        if covers(rule): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} allows 169.254.169.254")
+        # broad 0.0.0.0/0 is only the Entra ID token endpoint of ml-retrain: HTTPS only, metadata endpoint excepted (covers() proved the latter)
+        broad_ok = [p.get("port") for p in rule.get("ports") or []] == [443]
+        if ns == "shp-apps" and not broad_ok and any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in rule.get("to") or []): bad.append(f"NetworkPolicy {ns}/{d['metadata']['name']} adds broad 0.0.0.0/0 egress (overrides service allowlists)")
+eso = my.get(("external-secrets", "external-secrets"))
+if eso is None: bad.append("no NetworkPolicy for the external-secrets namespace")
+else:
+    allowing = [r for r in eso["egress"] if covers(r)]
+    if len(allowing) != 1 or allowing[0]["to"] != [{"ipBlock": {"cidr": "169.254.169.254/32"}}] or [p["port"] for p in allowing[0]["ports"]] != [80]:
+        bad.append("the operator policy does not allow exactly 169.254.169.254/32 on port 80")
+    if eso["podSelector"] != {} or set(eso["policyTypes"]) != {"Ingress", "Egress"}: bad.append("the operator policy is not a deny-by-default policy for every pod of its namespace")
+if sorted(my) != [("external-secrets", "external-secrets")]: bad.append(f"shp-secrets must render only the external-secrets NetworkPolicy, got {sorted(my)}")
+# Namespaces with a default-deny egress policy: it must still select every pod
+for ns in ("data",):
+    deny = [d for d in policies if d["metadata"].get("namespace") == ns and d["metadata"]["name"] == "default-deny"]
+    if not deny or deny[0]["spec"]["podSelector"] != {}: bad.append(f"{ns}: no default-deny policy for every pod")
+
+# 5. The operator add-on: single node sizing of oci-k3d-runtime.md section 5 (30m CPU, 96Mi, limit 192Mi)
+sizing = {"cpu": 0, "request": 0, "limit": 0}
+mi = lambda v: int(str(v).removesuffix("Mi"))
+for d in load(f"{out}/addons/external-secrets.yaml"):
+    if d["kind"] != "Deployment": continue
+    if d["spec"].get("replicas", 1) != 1: bad.append(f"external-secrets: {d['metadata']['name']} has {d['spec']['replicas']} replicas")
+    for c in d["spec"]["template"]["spec"]["containers"]:
+        r = c["resources"]
+        sizing["cpu"] += int(str(r["requests"]["cpu"]).removesuffix("m")); sizing["request"] += mi(r["requests"]["memory"]); sizing["limit"] += mi(r["limits"]["memory"])
+        if c["securityContext"].get("allowPrivilegeEscalation") is not False or d["spec"]["template"]["spec"]["securityContext"].get("runAsNonRoot") is not True:
+            bad.append(f"external-secrets: {c['name']} may run as root or escalate")
+if sizing != {"cpu": 30, "request": 96, "limit": 192}: bad.append(f"external-secrets sizing is {sizing}, expected 30m / 96Mi / 192Mi")
+crds = [d for d in load(f"{out}/addons/external-secrets.yaml") if d["kind"] == "CustomResourceDefinition"]
+if not any(d["spec"]["names"]["kind"] == "ClusterSecretStore" for d in crds): bad.append("the operator render has no ClusterSecretStore CRD")
+print("  " + ("\n  ".join(bad) if bad else f"ok: store oci-vault uses InstancePrincipal; {len(external)} ExternalSecrets of plain Vault references; no overlap with shp-data/shp-keycloak; only the operator may reach 169.254.169.254; operator {sizing}"))
+sys.exit(1 if bad else 0)
+PY
+
 echo "== 4. Required placeholders still empty"
-empty=$(grep -rnE '^\s*(acrLoginServer|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)
+empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)
 # Web app runtime config (JSON inside envs/<env>/web/values.yaml): login server and SPA client ID.
 web_empty=$(grep -rnE '"(authority|clientId)": ""' envs || true)
 empty=$(printf '%s\n%s\n' "$empty" "$web_empty" | sed '/^$/d')

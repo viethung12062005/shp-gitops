@@ -20,6 +20,7 @@ spec:
     - https://kyverno.github.io/kyverno
     - https://argoproj.github.io/argo-helm
     - https://kedacore.github.io/charts
+    - https://charts.external-secrets.io
     - docker.io/envoyproxy
   destinations:
     - { server: https://kubernetes.default.svc, namespace: "*" }

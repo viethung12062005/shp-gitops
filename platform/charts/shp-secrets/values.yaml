@@ -1,0 +1,103 @@
+# Per-environment values live in envs/oci/secrets.yaml (GOP-16). Only OCI uses this chart: Azure environments use Key Vault.
+# Secrets: never in this repo, only the NAMES of OCI Vault secrets (ADR-0025). Create the Vault secrets before the first
+# sync, or the ExternalSecrets report SecretSyncedError and the pods wait for their Secret.
+labelPartOf: shp-secrets
+
+oci:                              # FILL IN in envs/oci/secrets.yaml (none is a secret); all three empty renders only the operator NetworkPolicy, partial config fails render
+  vaultOcid: ""                   # OCID of the OCI Vault
+  compartmentOcid: ""             # OCID of the compartment that holds the secrets
+  region: ""                      # for example ap-singapore-1
+
+store:
+  name: oci-vault                 # shp-data and shp-keycloak reference this name
+  principalType: InstancePrincipal   # the VM's instance principal (dynamic group + policy); no API key, no Secret
+
+externalSecret:
+  refreshInterval: 1h
+  storeRef: { kind: ClusterSecretStore, name: oci-vault }
+
+# ExternalSecrets of this chart. `data` maps the key in the Kubernetes Secret to the NAME of the OCI Vault secret.
+# Not declared here because another chart owns them: Secret mongodb, postgresql-keycloak, postgresql-scheduling (shp-data) and
+# keycloak (shp-keycloak). They read the same Vault secrets: mongodb-root-password, mongodb-keyfile, keycloak-db-password,
+# scheduling-db-password, keycloak-admin-password, keycloak-smtp-password.
+externalSecrets:
+  # --- namespace data: brokers, cache and relay (their workloads arrive with GOP-12)
+  - name: redis-credentials
+    namespace: data
+    data: { redis-password: redis-password }
+  - name: rabbitmq-credentials
+    namespace: data
+    data: { rabbitmq-default-user: rabbitmq-default-user, rabbitmq-default-pass: rabbitmq-default-pass }
+  - name: azurite-audit-credentials
+    namespace: data
+    data: { azurite-audit-account: azurite-audit-account, azurite-audit-key: azurite-audit-key }
+  - name: smtp-relay-credentials
+    namespace: data
+    data: { smtp-relay-username: smtp-relay-username, smtp-relay-password: smtp-relay-password }
+  # --- namespace shp-iam: client secrets of the eight service clients of realm shp (the Keycloak chart owns the other Secret)
+  - name: keycloak-client-secrets
+    namespace: shp-iam
+    data:
+      svc-gateway: keycloak-client-secret-svc-gateway
+      svc-scheduling: keycloak-client-secret-svc-scheduling
+      svc-clinical: keycloak-client-secret-svc-clinical
+      svc-document: keycloak-client-secret-svc-document
+      svc-notification: keycloak-client-secret-svc-notification
+      svc-audit: keycloak-client-secret-svc-audit
+      svc-ai: keycloak-client-secret-svc-ai
+      svc-ml: keycloak-client-secret-svc-ml
+  # --- namespace shp-apps: what the services read
+  - name: shp-clinical-keys               # national ID encryption and hash keys: created once in Vault, never generated at runtime (ADR-0025)
+    namespace: shp-apps
+    data: { national-id-enc-key: national-id-enc-key, national-id-hash-key: national-id-hash-key }
+  - name: shp-object-storage              # OCI Object Storage, S3 compatibility API
+    namespace: shp-apps
+    data: { s3-access-key: s3-access-key, s3-secret-key: s3-secret-key }
+  - name: shp-llm-credentials
+    namespace: shp-apps
+    data: { llm-api-key: llm-api-key }
+  - name: shp-backup-keys                 # public age key only: the private key stays offline with the owner
+    namespace: shp-apps
+    data: { backup-age-public-key: backup-age-public-key }
+  - name: shp-scheduling-db
+    namespace: shp-apps
+    data: { db-password: scheduling-db-password }        # same Vault secret as the scheduling database (shp-data)
+  - name: shp-redis
+    namespace: shp-apps
+    data: { redis-password: redis-password }
+  - name: shp-rabbitmq
+    namespace: shp-apps
+    data: { rabbitmq-default-user: rabbitmq-default-user, rabbitmq-default-pass: rabbitmq-default-pass }
+  - name: shp-audit-storage
+    namespace: shp-apps
+    data: { azurite-audit-account: azurite-audit-account, azurite-audit-key: azurite-audit-key }
+  - name: shp-oidc-clients                # each service reads only its own key
+    namespace: shp-apps
+    data:
+      svc-gateway: keycloak-client-secret-svc-gateway
+      svc-scheduling: keycloak-client-secret-svc-scheduling
+      svc-clinical: keycloak-client-secret-svc-clinical
+      svc-document: keycloak-client-secret-svc-document
+      svc-notification: keycloak-client-secret-svc-notification
+      svc-audit: keycloak-client-secret-svc-audit
+      svc-ai: keycloak-client-secret-svc-ai
+      svc-ml: keycloak-client-secret-svc-ml
+  # --- namespace monitoring: Grafana reads this Secret (clusters/oci/observability.yaml, grafana-admin)
+  - name: grafana-admin
+    namespace: monitoring
+    data: { admin-user: grafana-admin-user, admin-password: grafana-admin-password }
+
+# External Secrets Operator: the only pods that may reach the OCI metadata endpoint (ADR-0025).
+operator:
+  namespace: external-secrets
+  imdsCidr: 169.254.169.254/32
+  apiServer:                      # k3d node address range; API on 6443 behind the 443 Service
+    cidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+    ports: [443, 6443]
+  webhookPort: 10250              # the API server calls the validating webhook
+  metricsPort: 8080
+  metricsFromNamespace: monitoring
+
+# Other namespaces (shp-apps, data, shp-iam, monitoring) are NOT given a broad 0.0.0.0/0 except IMDS policy here:
+# NetworkPolicies are additive, so broad egress would override per-service allowlists. Step 3h of tools/validate.sh verifies
+# that no policy outside external-secrets permits 169.254.169.254 and no shp-apps policy adds broad 0.0.0.0/0 egress.

@@ -19,6 +19,7 @@ spec:
           - { name: argo-rollouts, repoURL: "https://argoproj.github.io/argo-helm", chart: argo-rollouts, version: "2.43.7", namespace: argo-rollouts }
           - { name: keda, repoURL: "https://kedacore.github.io/charts", chart: keda, version: "2.20.2", namespace: keda }
           - { name: envoy-gateway, repoURL: "docker.io/envoyproxy", chart: gateway-helm, version: "1.9.3", namespace: envoy-gateway-system }
+          - { name: external-secrets, repoURL: "https://charts.external-secrets.io", chart: external-secrets, version: "0.16.2", namespace: external-secrets }
   template:
     metadata:
       name: "{{ .name }}"

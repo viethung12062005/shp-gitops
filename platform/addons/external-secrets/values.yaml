@@ -1,0 +1,33 @@
+# External Secrets Operator (GOP-16, ADR-0025): copies OCI Vault secrets into Kubernetes Secrets. Base values; the
+# single-node sizing is in envs/oci/addons/external-secrets.yaml.
+installCRDs: true                 # the ClusterSecretStore and ExternalSecret CRDs come with the operator (sync wave -3)
+# Only the secrets of ExternalSecret objects are read; no PushSecret, no generators in the cluster-wide scope.
+processClusterStore: true
+processClusterExternalSecret: false
+processClusterPushSecret: false
+podSecurityContext:               # Pod Security Admission "restricted" (NFR-SEC7)
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+webhook:
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: [ALL] }
+certController:
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: [ALL] }
+# The ServiceMonitor CRD belongs to kube-prometheus-stack (a later wave); scraping is enabled by the observability task.
+serviceMonitor:
+  enabled: false
