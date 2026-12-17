@@ -1070,6 +1070,33 @@ try:
             and re.search(r'for\s+key\s+in\s+sorted\(\s*pending\b[\s\S]{0,1500}"get-object"', script)
             and not re.search(r'for\s+\w+\s+in\s+existing_s3_keys\s*:[\s\S]{0,300}"get-object"', script)):
         bad.append("copy-audit.sh must use s3_head_batchhash (head-object) for incremental predecessor verification instead of downloading historical S3 objects")
+    genesis_fn_match = re.search(r'def verify_existing_genesis\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
+    genesis_fn_body = genesis_fn_match.group(0) if genesis_fn_match else ""
+    full_fn_match = re.search(r'def verify_full_bucket\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
+    full_fn_body = full_fn_match.group(0) if full_fn_match else ""
+    main_match = re.search(r'def main\([^)]*\):[\s\S]*?(?=\nif __name__|\Z)', script)
+    main_body = main_match.group(0) if main_match else ""
+    genesis_call = re.search(r'verify_existing_genesis\(\s*existing_s3_keys\b', main_body)
+    full_call = re.search(r'verify_full_bucket\(\s*existing_s3_keys\b', main_body)
+    main_put = re.search(r'aws\([^)]*"put-object"', main_body)
+    if not (genesis_fn_body
+            and "validate(" in genesis_fn_body
+            and '"0" * 64' in genesis_fn_body
+            and genesis_call
+            and main_put
+            and genesis_call.start() < main_put.start()
+            and re.search(r'if\s+existing_s3_keys\s*:[\s\S]{0,400}else\s*:\s*\n\s*verify_existing_genesis\(\s*existing_s3_keys\b', main_body)):
+        bad.append("copy-audit.sh must call verify_existing_genesis unconditionally on existing_s3_keys before put-object")
+    if not (full_fn_body
+            and "validate(" in full_fn_body
+            and '"0" * 64' in full_fn_body
+            and "duplicate genesis batch" in full_fn_body
+            and '"VERIFY_FULL_BUCKET"' in main_body
+            and full_call
+            and main_put
+            and full_call.start() < main_put.start()
+            and re.search(r'if\s+verify_full_enabled\s*:\s*\n\s*verify_full_bucket\(\s*existing_s3_keys\b', main_body)):
+        bad.append("copy-audit.sh must define verify_full_bucket and trigger it via VERIFY_FULL_BUCKET on existing_s3_keys before put-object")
 except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
 print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
 sys.exit(bool(bad))
