@@ -369,7 +369,8 @@ for name in names:
 for f in sorted(glob.glob(f"{out}/oci-*.yaml")):
     name = os.path.basename(f)[4:-5]
     if not name.startswith("svc-"): rendered[name] = docs_of(f)
-# Rendered by step 3 from platform/charts/shp-data (GOP-11).
+# Rendered by step 3 (IAM-01, GOP-11, GOP-12).
+rendered["keycloak"] = docs_of(f"{out}/keycloak-oci.yaml")
 rendered["data"] = docs_of(f"{out}/data-oci.yaml")
 rendered["brokers"] = docs_of(f"{out}/brokers-oci.yaml")
 
@@ -394,17 +395,31 @@ for name, docs in rendered.items():
             if "memory" not in resources.get("limits", {}): bad.append(f"{name}: container {c['name']} has no memory limit")
             total[name] = total.get(name, 0) + millis(resources.get("requests", {}).get("cpu")) * replicas
 for p in proxies:
-    envoy = p["spec"]["provider"]["kubernetes"]["envoyDeployment"]
+    k8s = p["spec"]["provider"]["kubernetes"]
+    envoy = k8s["envoyDeployment"]
     if envoy.get("replicas", 1) > 1: bad.append(f"envoy-proxy: {envoy['replicas']} replicas")
     if "memory" not in envoy["container"]["resources"].get("limits", {}): bad.append("envoy-proxy: no memory limit")
+    envoy_svc = k8s.get("envoyService") or {}
+    if envoy_svc.get("type") != "LoadBalancer": bad.append(f"envoy-proxy: envoyService.type is {envoy_svc.get('type')!r}, expected 'LoadBalancer'")
+    if envoy_svc.get("externalTrafficPolicy") != "Local": bad.append(f"envoy-proxy: envoyService.externalTrafficPolicy is {envoy_svc.get('externalTrafficPolicy')!r}, expected 'Local'")
     total["envoy-proxy"] = millis(envoy["container"]["resources"]["requests"]["cpu"]) * envoy.get("replicas", 1)
 solver = docs_of("platform/charts/shp-baseline/values.yaml")[0]["gateway"]["acmeSolverImage"]
 certmanager = next(e for e in appsets["platform"]["generators"][0]["list"]["elements"] if e["name"] == "cert-manager")
 if not solver.endswith(":" + certmanager["version"]): bad.append("the ACME solver image does not match the cert-manager version")
 argocd = docs_of("bootstrap/argocd-values-oci.yaml")[0]
-total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
-if os.path.exists("envs/oci/keycloak.yaml"):
-    total["keycloak"] = millis(docs_of("envs/oci/keycloak.yaml")[0]["resources"]["requests"]["cpu"])
+for k in ("server", "controller", "repoServer", "applicationSet", "redis"):
+    comp = argocd[k]
+    if comp.get("replicas", 1) > 1: bad.append(f"argocd: {k} has {comp['replicas']} replicas")
+    resources = comp.get("resources") or {}
+    if "memory" not in resources.get("limits", {}): bad.append(f"argocd: {k} has no memory limit")
+total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd[k].get("replicas", 1) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
+for cj_name, cj_path in (("backups", f"{out}/backups-oci.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
+    cjs = [d for d in docs_of(cj_path) if d["kind"] == "CronJob"]
+    if not cjs: bad.append(f"{cj_name}: no CronJob rendered")
+    for d in cjs:
+        for c in d["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
+            resources = c.get("resources") or {}
+            if "memory" not in resources.get("limits", {}): bad.append(f"{cj_name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
 print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
