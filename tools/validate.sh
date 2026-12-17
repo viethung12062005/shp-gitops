@@ -1041,25 +1041,33 @@ try:
     if not ("def list_s3_keys(" in script and "existing_s3_keys = list_s3_keys(" in script
             and skip_existing and az_download and skip_existing.start() < az_download.start()):
         bad.append("copy-audit.sh must check list_s3_keys / existing_s3_keys to skip already-copied blobs before calling az_run download")
-    if not re.search(r'prev_instance\s*(?:!=|==)\s*curr_instance', script):
-        bad.append("copy-audit.sh must enforce same-instance links in hash-chain verification")
-    if not re.search(r'prev_sequence\s*(?:>=|<)\s*curr_sequence', script):
-        bad.append("copy-audit.sh must enforce strictly increasing sequence numbers in hash-chain verification")
+    verify_call = re.search(
+        r'verify_chain\(\s*pending\s*,\s*existing_keys\s*=\s*existing_s3_keys\s*,\s*head_hash_lookup\s*=[\s\S]{0,120}s3_head_batchhash\(',
+        script,
+    )
+    put_object = re.search(r'aws\([^)]*"put-object"', script)
+    if not (verify_call and put_object and verify_call.start() < put_object.start()):
+        bad.append("copy-audit.sh must call verify_chain(pending, ...) before put-object so unverified/orphan/forked batches are never uploaded")
+    tip_fn_match = re.search(r'def compute_existing_tip_by_instance\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
+    tip_fn_body = tip_fn_match.group(0) if tip_fn_match else ""
     verify_chain_match = re.search(r'def verify_chain\([^)]*existing_keys[^)]*head_hash_lookup[^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
     verify_chain_body = verify_chain_match.group(0) if verify_chain_match else ""
-    if not (verify_chain_body
-            and "genesis_by_instance" in verify_chain_body
+    if not (tip_fn_body
+            and "parse_batch_path" in tip_fn_body
+            and verify_chain_body
+            and "compute_existing_tip_by_instance(" in verify_chain_body
             and verify_chain_body.count("duplicate genesis batch") >= 2
-            and "existing_seqs_by_instance" in verify_chain_body
-            and re.search(r'seq\s*<\s*curr_sequence|curr_sequence\s*>\s*seq', verify_chain_body)):
-        bad.append("copy-audit.sh verify_chain must enforce single genesis per instance (duplicate genesis batch) and check existing_keys for earlier sequences")
+            and re.search(r'first_seq\s*<=\s*tip_seq', verify_chain_body)
+            and re.search(r'first_prev\s*!=\s*tip_key', verify_chain_body)
+            and re.search(r'seq\s*<=\s*expected_prev_seq', verify_chain_body)
+            and re.search(r'prev\s*!=\s*expected_prev_key', verify_chain_body)):
+        bad.append("copy-audit.sh verify_chain must use compute_existing_tip_by_instance to enforce linear tip extension, strictly increasing sequences, and single genesis per instance")
     s3_head_match = re.search(r'def s3_head_batchhash\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
     s3_head_body = s3_head_match.group(0) if s3_head_match else ""
     if not (s3_head_body
             and '"head-object"' in s3_head_body
             and '"get-object"' not in s3_head_body
-            and re.search(r'verify_chain\(\s*newly_copied\s*,\s*existing_keys\s*=\s*existing_s3_keys\s*,\s*head_hash_lookup\s*=[\s\S]{0,120}s3_head_batchhash\(', script)
-            and re.search(r'for\s+key\s+in\s+copied_keys\s*:[\s\S]{0,300}"get-object"', script)
+            and re.search(r'for\s+key\s+in\s+sorted\(\s*pending\b[\s\S]{0,1500}"get-object"', script)
             and not re.search(r'for\s+\w+\s+in\s+existing_s3_keys\s*:[\s\S]{0,300}"get-object"', script)):
         bad.append("copy-audit.sh must use s3_head_batchhash (head-object) for incremental predecessor verification instead of downloading historical S3 objects")
 except (KeyError, ValueError, TypeError) as e: bad.append(str(e))

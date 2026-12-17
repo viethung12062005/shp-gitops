@@ -83,68 +83,97 @@ def validate(data, metadata):
     normalized = {k.lower(): str(v).lower() for k, v in (metadata or {}).items()}
     if normalized.get("batchhash") != digest:
         raise ValueError("hash mismatch")
-    return prev, prev_hash, digest
+    return prev, prev_hash, digest, count
 
-def verify_chain(batches, existing_keys=None, head_hash_lookup=None):
-    existing_keys = set(existing_keys or ())
-    existing_seqs_by_instance = {}
+def compute_existing_tip_by_instance(existing_keys):
+    tips = {}
     for existing_key in existing_keys:
         existing_instance, existing_sequence = parse_batch_path(existing_key)
-        existing_seqs_by_instance.setdefault(existing_instance, set()).add(existing_sequence)
+        candidate = (existing_sequence, existing_key)
+        if existing_instance not in tips or candidate > tips[existing_instance]:
+            tips[existing_instance] = candidate
+    return tips
 
-    genesis_by_instance = {}
-    successors = set()
-    for key, (prev, prev_hash, _) in batches.items():
-        curr_instance, curr_sequence = parse_batch_path(key)
-        if prev is None:
-            if prev_hash != "0" * 64:
-                raise RuntimeError("invalid genesis hash")
-            if curr_instance in genesis_by_instance:
+def _extract_batch_fields(entry):
+    if len(entry) == 5:
+        _, prev, prev_hash, batch_hash, _ = entry
+        return prev, prev_hash, batch_hash
+    if len(entry) == 3:
+        prev, prev_hash, batch_hash = entry
+        return prev, prev_hash, batch_hash
+    raise ValueError(f"unexpected batch entry tuple length: {len(entry)}")
+
+def verify_chain(pending, existing_keys=None, head_hash_lookup=None):
+    existing_keys = set(existing_keys or ())
+    existing_tip_by_instance = compute_existing_tip_by_instance(existing_keys)
+
+    pending_by_instance = {}
+    for key, entry in pending.items():
+        if key in existing_keys:
+            raise RuntimeError(f"pending batch already exists in S3: {key}")
+        instance, seq = parse_batch_path(key)
+        prev, prev_hash, batch_hash = _extract_batch_fields(entry)
+        pending_by_instance.setdefault(instance, []).append((seq, key, prev, prev_hash, batch_hash))
+
+    for instance, items in pending_by_instance.items():
+        items.sort(key=lambda item: (item[0], item[1]))
+        first_seq, first_key, first_prev, first_prev_hash, first_batch_hash = items[0]
+
+        if instance in existing_tip_by_instance:
+            tip_seq, tip_key = existing_tip_by_instance[instance]
+            if first_seq <= tip_seq:
                 raise RuntimeError(
-                    f"duplicate genesis batch for instance {curr_instance}: "
-                    f"{genesis_by_instance[curr_instance]} and {key}"
+                    f"broken or forked audit chain: {first_key} (sequence={first_seq}) "
+                    f"does not exceed existing tip {tip_key} (sequence={tip_seq})"
                 )
-            if any(seq < curr_sequence for seq in existing_seqs_by_instance.get(curr_instance, ())):
+            if first_prev is None:
                 raise RuntimeError(
-                    f"duplicate genesis batch for instance {curr_instance}: "
-                    f"{key} follows earlier S3 batch"
+                    f"duplicate genesis batch for instance {instance}: "
+                    f"{first_key} follows existing S3 tip {tip_key}"
                 )
-            genesis_by_instance[curr_instance] = key
+            if first_prev != tip_key:
+                raise RuntimeError(
+                    f"broken or forked audit chain: {first_key} references {first_prev} "
+                    f"instead of existing tip {tip_key}"
+                )
+            if head_hash_lookup is None:
+                raise RuntimeError(f"missing head_hash_lookup for existing tip {tip_key}")
+            expected_hash = head_hash_lookup(tip_key)
+            if not isinstance(expected_hash, str) or not hex_pattern.fullmatch(expected_hash):
+                raise RuntimeError(f"missing or invalid batchhash metadata for predecessor {tip_key}")
+            if expected_hash.lower() != first_prev_hash.lower():
+                raise RuntimeError(f"broken or forked audit chain: hash mismatch for {first_key}")
         else:
-            prev_instance, prev_sequence = parse_batch_path(prev)
-            if prev_instance != curr_instance:
+            if first_prev is not None:
                 raise RuntimeError(
-                    f"cross-instance audit chain link: {key} (instance={curr_instance}) "
-                    f"references {prev} (instance={prev_instance})"
+                    f"broken or forked audit chain: first batch {first_key} for new instance "
+                    f"{instance} is not genesis (prev={first_prev})"
                 )
-            if prev_sequence >= curr_sequence:
-                raise RuntimeError(
-                    f"non-increasing audit sequence: {key} (sequence={curr_sequence}) "
-                    f"references {prev} (sequence={prev_sequence})"
-                )
-            if prev in successors:
-                raise RuntimeError(f"broken or forked audit chain: duplicate successor for {prev}")
-            if prev in batches:
-                expected_hash = batches[prev][2].lower()
-            elif prev in existing_keys and head_hash_lookup is not None:
-                expected_hash = head_hash_lookup(prev)
-                if not isinstance(expected_hash, str) or not hex_pattern.fullmatch(expected_hash):
-                    raise RuntimeError(f"missing or invalid batchhash metadata for predecessor {prev}")
-                expected_hash = expected_hash.lower()
-            else:
-                raise RuntimeError(f"broken or forked audit chain: missing predecessor {prev}")
-            if expected_hash != prev_hash.lower():
-                raise RuntimeError(f"broken or forked audit chain: hash mismatch for {key}")
-            successors.add(prev)
+            if first_prev_hash != "0" * 64:
+                raise RuntimeError(f"invalid genesis hash for {first_key}")
 
-    for key in batches:
-        seen = set()
-        current = key
-        while current is not None and current in batches:
-            if current in seen:
-                raise RuntimeError("audit chain cycle")
-            seen.add(current)
-            current = batches[current][0]
+        expected_prev_seq = first_seq
+        expected_prev_key = first_key
+        expected_prev_hash = first_batch_hash.lower()
+
+        for seq, key, prev, prev_hash, batch_hash in items[1:]:
+            if prev is None:
+                raise RuntimeError(f"duplicate genesis batch for instance {instance}: {key}")
+            if seq <= expected_prev_seq:
+                raise RuntimeError(
+                    f"non-increasing audit sequence: {key} (sequence={seq}) "
+                    f"follows {expected_prev_key} (sequence={expected_prev_seq})"
+                )
+            if prev != expected_prev_key:
+                raise RuntimeError(
+                    f"broken or forked audit chain: {key} references {prev} "
+                    f"instead of {expected_prev_key}"
+                )
+            if prev_hash.lower() != expected_prev_hash:
+                raise RuntimeError(f"broken or forked audit chain: hash mismatch for {key}")
+            expected_prev_seq = seq
+            expected_prev_key = key
+            expected_prev_hash = batch_hash.lower()
 
 def main():
     endpoint = os.environ["S3_ENDPOINT"]
@@ -153,7 +182,7 @@ def main():
     blob_endpoint = f"http://azurite.data.svc.cluster.local:10000/{account}"
 
     existing_s3_keys = list_s3_keys(endpoint, bucket)
-    copied_keys = []
+    pending = {}
     with tempfile.TemporaryDirectory() as tmp:
         file = os.path.join(tmp, "batch")
         blobs = az(account, blob_endpoint, "list", "--container-name", "audit", "--include", "m", "--num-results", "*")
@@ -178,10 +207,22 @@ def main():
                 raise RuntimeError(f"command failed: az download (exit {download.returncode})")
             try:
                 with open(file, "rb") as stream:
-                    _, _, digest = validate(stream.read(), blob.get("metadata"))
+                    raw_bytes = stream.read()
+                prev, prev_hash, batch_hash, count = validate(raw_bytes, blob.get("metadata"))
             except (ValueError, KeyError, UnicodeError, json.JSONDecodeError):
                 print("Skipping an unsealed audit blob", file=sys.stderr)
                 continue
+            pending[key] = (raw_bytes, prev, prev_hash, batch_hash, count)
+
+        verify_chain(
+            pending,
+            existing_keys=existing_s3_keys,
+            head_hash_lookup=lambda prev_key: s3_head_batchhash(endpoint, bucket, prev_key),
+        )
+
+        copied_count = 0
+        for key in sorted(pending, key=lambda k: (parse_batch_path(k)[1], k)):
+            raw_bytes, expected_prev, expected_prev_hash, batch_hash, expected_count = pending[key]
             found = aws(endpoint, "head-object", "--bucket", bucket, "--key", key, allowed=True)
             if found.returncode == 0:
                 existing_s3_keys.add(key)
@@ -189,24 +230,20 @@ def main():
             # Only a confirmed 404 permits an upload; authorization and network failures fail closed.
             if not re.search(r"\b(404|NoSuchKey|NotFound)\b", found.stderr):
                 raise RuntimeError("S3 head-object failed")
+            with open(file, "wb") as stream:
+                stream.write(raw_bytes)
             aws(endpoint, "put-object", "--bucket", bucket, "--key", key, "--body", file,
-                "--metadata", f"batchhash={digest}", "--checksum-algorithm", "SHA256",
+                "--metadata", f"batchhash={batch_hash}", "--checksum-algorithm", "SHA256",
                 "--if-none-match", "*")
-            copied_keys.append(key)
-
-        newly_copied = {}
-        for key in copied_keys:
             info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
             aws(endpoint, "get-object", "--bucket", bucket, "--key", key, file)
             with open(file, "rb") as stream:
-                newly_copied[key] = validate(stream.read(), info.get("Metadata"))
+                rb_prev, rb_prev_hash, rb_hash, rb_count = validate(stream.read(), info.get("Metadata"))
+            if (rb_prev, rb_prev_hash, rb_hash, rb_count) != (expected_prev, expected_prev_hash, batch_hash, expected_count):
+                raise RuntimeError(f"S3 read-back mismatch for {key}")
+            copied_count += 1
 
-        verify_chain(
-            newly_copied,
-            existing_keys=existing_s3_keys,
-            head_hash_lookup=lambda prev_key: s3_head_batchhash(endpoint, bucket, prev_key),
-        )
-        print(f"Verified {len(newly_copied)} newly copied audit batches ({len(existing_s3_keys)} existing in S3)")
+        print(f"Verified {copied_count} newly copied audit batches ({len(existing_s3_keys)} existing in S3)")
 
 if __name__ == "__main__":
     try:
