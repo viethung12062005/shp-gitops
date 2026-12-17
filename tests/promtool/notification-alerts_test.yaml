@@ -1,0 +1,50 @@
+# Run: yq '.spec' alerts.yaml > rules.yaml && promtool test rules alerts_test.yaml
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: all on time does not alert
+    interval: 1m
+    input_series:
+      - series: 'shp_notification_send_latency_seconds_bucket{service="notification",namespace="shp-apps",kind="t-24h",channel="push",le="300.0"}'
+        values: '0+10x90'
+      - series: 'shp_notification_send_latency_seconds_count{service="notification",namespace="shp-apps",kind="t-24h",channel="push"}'
+        values: '0+10x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ShpReminderOnTimeRatioLow
+        exp_alerts: []
+  - name: half late alerts
+    interval: 1m
+    input_series:
+      - series: 'shp_notification_send_latency_seconds_bucket{service="notification",namespace="shp-apps",kind="t-24h",channel="push",le="300.0"}'
+        values: '0+5x90'
+      - series: 'shp_notification_send_latency_seconds_count{service="notification",namespace="shp-apps",kind="t-24h",channel="push"}'
+        values: '0+10x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ShpReminderOnTimeRatioLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Fewer than 99% of appointment reminders were sent within 5 minutes (NFR-P8)."
+              description: "On-time ratio over the last hour: 50%."
+              runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpReminderOnTimeRatioLow.md"
+  - name: a first failure at low volume alerts
+    interval: 1m
+    input_series:
+      - series: 'shp_notification_send_failed_total{service="notification",namespace="shp-apps",kind="t-2h",channel="sms"}'
+        values: '0x60 1x60'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ShpReminderOnTimeRatioLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Fewer than 99% of appointment reminders were sent within 5 minutes (NFR-P8)."
+              description: "On-time ratio over the last hour: 0%."
+              runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpReminderOnTimeRatioLow.md"

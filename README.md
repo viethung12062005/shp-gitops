@@ -32,6 +32,8 @@ flowchart LR
 | `envs/services-common.yaml`, `envs/<env>/services.yaml` | Values shared by every service (OTLP, OIDC, replica count) | SA |
 | `envs/<env>/<svc>/values.yaml` | Per-service values; **`image.digest` is written by the pipeline, never edited by hand** | pipeline / SA |
 | `tools/validate.sh`, `tools/identity/` | Local/CI validation; `apply-realm.sh` reconciles a running realm, `fetch-breached-password-list.sh` downloads the pinned password blacklist | SA |
+| `tools/check-alerts.sh`, `tests/promtool/` | CI: alert rules, rule unit tests and Alertmanager routing (needs `promtool`, `amtool`) | SA |
+| Secret `alertmanager-smtp` (namespace `monitoring`, not in git) | Keys `password`, `ca.crt` for alert e-mail through the SMTP relay; recipients are aliases the relay maps (`platform-owner@`, `ml-owner@shp.internal`) | SA |
 | `docs/runbooks/` | Operational procedures, starting with [the realm runbook](docs/runbooks/keycloak-realm.md) | SA |
 
 `clusters/uat` and `clusters/prod` are the same apart from the environment name. `tools/validate.sh` checks that.
