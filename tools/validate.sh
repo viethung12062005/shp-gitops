@@ -736,7 +736,7 @@ for name in names:
                 if block and block["cidr"] in ("0.0.0.0/0", "::/0"):
                     if ports != [443] or not PRIVATE <= set(block.get("except", [])): bad.append(f"{name}: broad egress {block['cidr']} must be port 443 only with private ranges excluded")
                     if name not in ("document", "ai"): bad.append(f"{name}: Internet egress is only for document and ai")
-                elif block and block["cidr"] != "169.254.169.254/32" and ports != [443]: bad.append(f"{name}: egress to address range {block['cidr']}")
+                elif block: bad.append(f"{name}: egress to address range {block['cidr']}")
                 label = peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
                 if (label == "azurite" or 10000 in ports) and name != "audit": bad.append(f"{name}: egress to azurite")
                 if label == "postgresql-scheduling" and name != "scheduling": bad.append(f"{name}: egress to the scheduling database")
