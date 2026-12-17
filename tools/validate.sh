@@ -23,6 +23,38 @@ for f in glob.glob("**/*.yaml", recursive=True):
 sys.exit(bad)
 PY
 
+echo "== 1b. Every alert rule has annotations.runbook_url (OBS-07)"
+# Walks plain rule files, PrometheusRule spec.groups and Helm values that embed rule groups. The runbook files themselves
+# live in the application repo (docs/04-devops/runbooks/); its tools/ci/check-alert-runbooks.py checks that they exist.
+python3 -I - <<'PY_RUNBOOKS' || fail=1
+import glob, re, sys, yaml
+url_re = re.compile(r"docs/04-devops/runbooks/[A-Za-z0-9._-]+\.md$")
+bad, count = [], 0
+def groups_in(node):
+    if isinstance(node, dict):
+        g = node.get("groups")
+        if isinstance(g, list) and any(isinstance(x, dict) and isinstance(x.get("rules"), list) for x in g):
+            yield g
+        for v in node.values():
+            yield from groups_in(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from groups_in(v)
+for f in sorted(glob.glob("**/*.yaml", recursive=True) + glob.glob("**/*.yml", recursive=True)):
+    if "/templates/" in f or f.startswith("tests/"): continue
+    for doc in yaml.safe_load_all(open(f)):
+        for groups in groups_in(doc):
+            for group in groups:
+                for rule in (group.get("rules") or []) if isinstance(group, dict) else []:
+                    if not isinstance(rule, dict) or "alert" not in rule: continue
+                    count += 1
+                    url = (rule.get("annotations") or {}).get("runbook_url")
+                    if not isinstance(url, str) or not url_re.search(url):
+                        bad.append(f"{f}: {rule['alert']} needs annotations.runbook_url ending in docs/04-devops/runbooks/<file>.md")
+print("  " + ("\n  ".join(bad) if bad else f"ok: {count} alerts carry a runbook_url"))
+sys.exit(1 if bad else 0)
+PY_RUNBOOKS
+
 echo "== 2. clusters/prod = clusters/uat (replace 'uat' -> 'prod')"
 for f in clusters/uat/*.yaml; do
   diff <(grep -v '^ *#' "$f" | sed 's/uat/prod/g') <(grep -v '^ *#' "clusters/prod/$(basename "$f")") >/dev/null || { echo "  mismatch: $(basename "$f")"; fail=1; }

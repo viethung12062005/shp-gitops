@@ -35,6 +35,7 @@ spec:
             severity: warning
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpRabbitMQDeadLetterQueueNotEmpty.md"
             summary: "Dead-letter queue {{ $labels.queue }} has messages."
             description: >-
               One or more events could not be processed after the retry limit and were moved to the
@@ -53,6 +54,7 @@ spec:
             severity: warning
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpCertificateExpiring.md"
             summary: "TLS certificate {{ $labels.name }} expires in less than 21 days."
             description: >-
               cert-manager should renew the certificate automatically. If it does not, check the
@@ -67,6 +69,7 @@ spec:
             severity: critical
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpCertificateExpiring.md"
             summary: "TLS certificate {{ $labels.name }} expires in less than 7 days."
             description: >-
               Automatic renewal has not happened; traffic will fail when the certificate expires.
@@ -81,6 +84,7 @@ spec:
             severity: critical
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpCertificateExpiring.md"
             summary: "TLS certificate {{ $labels.name }} is not Ready."
             description: >-
               cert-manager has not issued or renewed the certificate in namespace
@@ -97,6 +101,7 @@ spec:
             severity: critical
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpArgoCDApplication.md"
             summary: "Argo CD application {{ $labels.name }} is Degraded."
             description: >-
               The desired state in this repository is not healthy in the cluster (project
@@ -111,6 +116,7 @@ spec:
             severity: warning
             team: platform
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpArgoCDApplication.md"
             summary: "Argo CD application {{ $labels.name }} has been OutOfSync for 30 minutes."
             description: >-
               The cluster has drifted from main for project {{ $labels.project }}. Check whether a sync

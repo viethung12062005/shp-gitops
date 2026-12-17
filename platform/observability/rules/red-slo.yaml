@@ -161,6 +161,7 @@ spec:
             slo_target: "0.999"
             page: "true"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-A1 availability of the booking and records API (99.9%) is burning its error budget fast (14.4x over 1h)."
             description: "The 1h and 5m error ratios are above 14.4x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOAvailabilityBurnRateSlow
@@ -176,6 +177,7 @@ spec:
             slo_target: "0.999"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-A1 availability of the booking and records API (99.9%) is burning its error budget steadily (6x over 6h)."
             description: "The 6h and 30m error ratios are above 6x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOAvailabilityBurnRateTicket
@@ -191,6 +193,7 @@ spec:
             slo_target: "0.999"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-A1 availability of the booking and records API (99.9%) has consumed its error budget over 3 days (1x over 3d)."
             description: "The 3d and 6h error ratios are above 1x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP1FindSlotsBurnRateFast
@@ -206,6 +209,7 @@ spec:
             slo_target: "0.95"
             page: "true"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P1 find free slots p95 <= 300 ms (95% under 300 ms) is burning its error budget fast (14.4x over 1h)."
             description: "The 1h and 5m error ratios are above 14.4x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP1FindSlotsBurnRateSlow
@@ -221,6 +225,7 @@ spec:
             slo_target: "0.95"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P1 find free slots p95 <= 300 ms (95% under 300 ms) is burning its error budget steadily (6x over 6h)."
             description: "The 6h and 30m error ratios are above 6x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP1FindSlotsBurnRateTicket
@@ -236,6 +241,7 @@ spec:
             slo_target: "0.95"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P1 find free slots p95 <= 300 ms (95% under 300 ms) has consumed its error budget over 3 days (1x over 3d)."
             description: "The 3d and 6h error ratios are above 1x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookAppointmentBurnRateFast
@@ -251,6 +257,7 @@ spec:
             slo_target: "0.95"
             page: "true"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 book an appointment p95 <= 800 ms (95% under 800 ms) is burning its error budget fast (14.4x over 1h)."
             description: "The 1h and 5m error ratios are above 14.4x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookAppointmentBurnRateSlow
@@ -266,6 +273,7 @@ spec:
             slo_target: "0.95"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 book an appointment p95 <= 800 ms (95% under 800 ms) is burning its error budget steadily (6x over 6h)."
             description: "The 6h and 30m error ratios are above 6x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookAppointmentBurnRateTicket
@@ -281,6 +289,7 @@ spec:
             slo_target: "0.95"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 book an appointment p95 <= 800 ms (95% under 800 ms) has consumed its error budget over 3 days (1x over 3d)."
             description: "The 3d and 6h error ratios are above 1x the error budget (0.05) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookingSuccessBurnRateFast
@@ -296,6 +305,7 @@ spec:
             slo_target: "0.999"
             page: "true"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 booking 5xx error rate < 0.1% is burning its error budget fast (14.4x over 1h)."
             description: "The 1h and 5m error ratios are above 14.4x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookingSuccessBurnRateSlow
@@ -311,6 +321,7 @@ spec:
             slo_target: "0.999"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 booking 5xx error rate < 0.1% is burning its error budget steadily (6x over 6h)."
             description: "The 6h and 30m error ratios are above 6x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."
         - alert: SLOP2BookingSuccessBurnRateTicket
@@ -326,5 +337,6 @@ spec:
             slo_target: "0.999"
             page: "false"
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/SLOBurnRate.md"
             summary: "NFR-P2 booking 5xx error rate < 0.1% has consumed its error budget over 3 days (1x over 3d)."
             description: "The 3d and 6h error ratios are above 1x the error budget (0.001) for this SLO. Inspect the RED dashboard filtered by the SLO service, then the logs and traces of the failing requests (NFR-A1/P1/P2 in docs/02-requirements/non-functional-requirements.md)."

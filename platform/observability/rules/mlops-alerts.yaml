@@ -36,6 +36,7 @@ spec:
             severity: warning
             team: ml
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpMlAlert.md"
             summary: "{{ $value }} input features of the no-show model have PSI above 0.2."
             description: >-
               The last 7 days of predictions differ from the training set in at least two main features
@@ -50,6 +51,7 @@ spec:
             severity: warning
             team: ml
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpMlAlert.md"
             summary: "Prediction score PSI is {{ $value | printf \"%.2f\" }} (threshold 0.2)."
             description: >-
               The distribution of no-show scores moved away from the distribution at model registration.
@@ -66,6 +68,7 @@ spec:
             severity: critical
             team: ml
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpMlAlert.md"
             summary: "Live AUC of the no-show model dropped more than 0.05 below the registered AUC."
             description: >-
               The 14-day rolling AUC over real outcomes (at least 500 labeled appointments) is more than
@@ -81,6 +84,7 @@ spec:
             severity: warning
             team: ml
           annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpMlAlert.md"
             summary: "Automatic retraining is stopped by the safety limit; an operator must decide."
             description: >-
               Drift or an AUC drop was detected, but two automatic retrainings already ran in the last
