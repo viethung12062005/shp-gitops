@@ -53,6 +53,33 @@ done
 for only in 0 1 2; do   # one set, two empty
   if helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
 done
+# Off-VM backups on OCI (GOP-18): empty S3 config renders nothing (day-1 Argo CD sync); partial S3/image config must fail;
+# full config with all 5 jobs enabled renders every resource for kubeconform and step 3j.
+BACKUPS_OCI=(backups platform/charts/shp-backups -f envs/oci/backups.yaml)
+BACKUPS_S3=(backup.s3Endpoint=https://ns.compat.objectstorage.ap-singapore-1.oraclecloud.com backup.bucket=shp-backups backup.region=ap-singapore-1)
+BACKUPS_IMG=(image.repository=ghcr.io/viethung12062005/shp-backup "image.digest=sha256:$(printf '0%.0s' {1..64})")
+helm template "${BACKUPS_OCI[@]}" > "$OUT/backups-oci-empty.yaml" \
+  || { echo "  render failed: backups oci (empty config)"; fail=1; }
+helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" \
+  --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" --set jobs.rabbitmq.enabled=true --set jobs.keycloak-realm.enabled=true \
+  > "$OUT/backups-oci.yaml" || { echo "  render failed: backups oci (full config)"; fail=1; }
+for missing in 0 1 2; do   # two S3 fields set, one empty
+  sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${BACKUPS_S3[$i]}"); done
+  if helm template "${BACKUPS_OCI[@]}" "${sets[@]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
+    echo "  backups oci renders with ${BACKUPS_S3[$missing]%%=*} empty"; fail=1
+  fi
+done
+for only in 0 1 2; do   # one S3 field set, two empty
+  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[$only]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
+    echo "  backups oci renders with only ${BACKUPS_S3[$only]%%=*} set"; fail=1
+  fi
+done
+for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
+  other=$((1 - missing))
+  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" --set "${BACKUPS_IMG[$other]}" > /dev/null 2>&1; then
+    echo "  backups oci renders with ${BACKUPS_IMG[$missing]%%=*} empty"; fail=1
+  fi
+done
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
 helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
@@ -549,11 +576,17 @@ if script.count('members: [{ _id: 0') != 1: bad.append("mongodb: replica set is 
 policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
 if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):
     bad.append("default-deny is not a deny-all policy")
+def peers(policy, port):
+    return [f for r in policy["ingress"] if [p["port"] for p in r["ports"]] == [port] for f in r["from"]]
 def sources(policy, port):
-    return [(f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] if "namespaceSelector" in f else "same-pods")
-            for r in policy["ingress"] if [p["port"] for p in r["ports"]] == [port] for f in r["from"]]
-if sources(policies["postgresql-keycloak"], 5432) != ["shp-iam"]: bad.append("Keycloak database does not admit exactly shp-iam on 5432")
-if sources(policies["postgresql-scheduling"], 5432) != ["shp-apps"]: bad.append("scheduling database does not admit exactly shp-apps on 5432")
+    return [(f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] if "namespaceSelector" in f else "same-pods") for f in peers(policy, port)]
+BACKUP_PEER = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "data"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/component": "backup"}}}
+def admits_client_and_backup(policy, client_ns):
+    ps = peers(policy, 5432)
+    other = [f for f in ps if f != BACKUP_PEER]
+    return len(ps) == 2 and len(other) == 1 and (other[0].get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == client_ns
+if not admits_client_and_backup(policies["postgresql-keycloak"], "shp-iam"): bad.append("Keycloak database does not admit exactly shp-iam and the data backup pod on 5432")
+if not admits_client_and_backup(policies["postgresql-scheduling"], "shp-apps"): bad.append("scheduling database does not admit exactly shp-apps and the data backup pod on 5432")
 if "shp-iam" in sources(policies["postgresql-scheduling"], 5432) or "shp-iam" in sources(policies["mongodb"], 27017): bad.append("shp-iam reaches a database that is not its own")
 # The pod labels and host that Keycloak (envs/oci/keycloak.yaml) points at must exist
 kc_policy = next(d for d in kc if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "keycloak")["spec"]["egress"]
@@ -862,6 +895,91 @@ for svc, (lbl, port) in flows.items():
 print("  " + ("\n  ".join(bad) if bad else f"ok: {len(names)} OCI services render; {used} secretEnv references exist in shp-apps; no Azure identity, CSI or JDBC plugin; no plaintext secret; no catch-all egress; azurite only for audit"))
 sys.exit(1 if bad else 0)
 PY
+
+echo "== 3j. Off-VM backups on OCI (GOP-18, ADR-0022, ADR-0025)"
+python3 -I - "$OUT/backups-oci.yaml" "$OUT/backups-oci-empty.yaml" <<'PY' || fail=1
+import re, sys, yaml
+full_path, empty_path = sys.argv[1], sys.argv[2]
+docs = [d for d in yaml.safe_load_all(open(full_path)) if d]
+empty_docs = [d for d in yaml.safe_load_all(open(empty_path)) if d]
+bad = []
+
+if empty_docs:
+    bad.append(f"empty backups config must render 0 resources, got {len(empty_docs)}")
+
+cjs = [d for d in docs if d["kind"] == "CronJob"]
+if len(cjs) != 5:
+    bad.append(f"expected 5 backup CronJobs, got {len(cjs)}")
+minutes = set()
+for cj in cjs:
+    name, spec = cj["metadata"]["name"], cj["spec"]
+    m = re.match(r"^(\d+) \* \* \* \*$", spec.get("schedule", ""))
+    if not m or not (0 <= int(m.group(1)) <= 59):
+        bad.append(f"{name}: schedule {spec.get('schedule')!r} is not hourly")
+    else:
+        minutes.add(int(m.group(1)))
+    if spec.get("concurrencyPolicy") != "Forbid":
+        bad.append(f"{name}: concurrencyPolicy is {spec.get('concurrencyPolicy')!r}, expected Forbid")
+    pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+    if (pod.get("securityContext") or {}).get("runAsNonRoot") is not True:
+        bad.append(f"{name}: pod securityContext.runAsNonRoot is not true")
+    for c in pod.get("containers", []):
+        sc = c.get("securityContext") or {}
+        if sc.get("allowPrivilegeEscalation") is not False:
+            bad.append(f"{name}/{c['name']}: allowPrivilegeEscalation is not false")
+        if "ALL" not in (sc.get("capabilities") or {}).get("drop", []):
+            bad.append(f"{name}/{c['name']}: capabilities.drop does not include ALL")
+        if not re.search(r"@sha256:[0-9a-f]{64}$", c.get("image", "")):
+            bad.append(f"{name}/{c['name']}: image not pinned by @sha256: digest")
+        for e in c.get("env", []):
+            if any(w in e["name"].upper() for w in ("PASSWORD", "SECRET", "KEY", "TOKEN")):
+                if "value" in e or "secretKeyRef" not in (e.get("valueFrom") or {}):
+                    bad.append(f"{name}/{c['name']}: env {e['name']} must come from secretKeyRef")
+if len(cjs) == 5 and len(minutes) != 5:
+    bad.append(f"backup CronJobs are not staggered (distinct minutes: {sorted(minutes)})")
+
+if any(d["kind"] == "Secret" for d in docs):
+    bad.append("shp-backups rendered a plaintext Secret")
+text = open(full_path).read()
+for marker in ("AGE-SECRET-KEY", "PRIVATE KEY"):
+    if marker in text:
+        bad.append(f"shp-backups render contains {marker!r}")
+script_cm = next((d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "backup-script"), None)
+script = (script_cm or {}).get("data", {}).get("backup.sh", "")
+if "age -r" not in script:
+    bad.append("backup.sh does not encrypt with age (-r)")
+
+nps = [d for d in docs if d["kind"] == "NetworkPolicy"]
+if len(nps) != 1 or nps[0]["metadata"]["name"] != "backup":
+    bad.append(f"expected exactly one NetworkPolicy 'backup', got {[d['metadata']['name'] for d in nps]}")
+else:
+    spec = nps[0]["spec"]
+    if (spec.get("podSelector") or {}).get("matchLabels") != {"app.kubernetes.io/component": "backup"}:
+        bad.append("backup NetworkPolicy does not select app.kubernetes.io/component: backup")
+    if spec.get("ingress"):
+        bad.append("backup NetworkPolicy must not allow ingress")
+    EXCLUDED = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
+    STORE_PORTS = {("TCP", 5432), ("TCP", 27017), ("TCP", 15672), ("TCP", 8080)}
+    dns = https = stores = 0
+    for r in spec.get("egress") or []:
+        to, ports = r.get("to") or [], sorted((p.get("protocol"), p.get("port")) for p in r.get("ports") or [])
+        if ports == [("TCP", 53), ("UDP", 53)] and len(to) == 1 and "ipBlock" not in to[0] and ((to[0].get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == "kube-system":
+            dns += 1
+        elif ports == [("TCP", 443)] and len(to) == 1 and set(to[0]) == {"ipBlock"} and to[0]["ipBlock"].get("cidr") == "0.0.0.0/0" and EXCLUDED <= set(to[0]["ipBlock"].get("except") or []):
+            https += 1
+        elif len(ports) == 1 and ports[0] in STORE_PORTS and len(to) == 1 and "ipBlock" not in to[0] and "podSelector" in to[0]:
+            stores += 1
+        else:
+            bad.append(f"backup NetworkPolicy has unexpected egress rule: {r}")
+    if (dns, https, stores) != (1, 1, 5):
+        bad.append(f"backup NetworkPolicy egress counts (dns, https, stores) = {(dns, https, stores)}, expected (1, 1, 5)")
+
+print("  " + ("\n  ".join(bad) if bad else "ok: empty config renders 0 objects; 5 staggered Forbid CronJobs non-root + @sha256:; age encryption; no plaintext secrets; NetworkPolicy restricts egress to DNS, stores, and public 443 (IMDS/RFC1918 excluded)"))
+sys.exit(1 if bad else 0)
+PY
+bash -n tools/restore-oci-backup.sh || fail=1
+bash -n platform/charts/shp-backups/files/backup.sh || fail=1
+bash -n tools/validate.sh || fail=1
 
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)
