@@ -69,6 +69,8 @@ spec:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
           podSelector: { matchLabels: { app.kubernetes.io/name: audit } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: audit-immutable-copy } }
       ports: [{ protocol: TCP, port: 10000 }]
   egress:
     - to:

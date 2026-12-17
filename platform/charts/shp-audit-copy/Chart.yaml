@@ -1,0 +1,5 @@
+apiVersion: v2
+name: shp-audit-copy
+description: Immutable off-VM audit copies on OCI (GOP-19)
+type: application
+version: 0.1.0

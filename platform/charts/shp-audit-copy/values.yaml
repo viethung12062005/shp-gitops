@@ -1,0 +1,12 @@
+namespace: data
+labelPartOf: shp-audit-copy
+s3:
+  endpoint: ""  # FILL IN: OCI S3 compatibility endpoint
+  bucket: ""    # FILL IN: immutable bucket name
+  region: ""    # FILL IN: S3 signing region
+image:
+  repository: ""  # FILL IN: copy tool image
+  digest: ""      # FILL IN: pipeline-provided image digest
+resources:
+  requests: { cpu: 30m, memory: 64Mi }
+  limits: { memory: 128Mi }

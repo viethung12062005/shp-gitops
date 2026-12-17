@@ -80,6 +80,17 @@ for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
     echo "  backups oci renders with ${BACKUPS_IMG[$missing]%%=*} empty"; fail=1
   fi
 done
+# GOP-19: render empty and configured audit-copy charts and reject partial configuration.
+AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy -f envs/oci/audit-copy.yaml)
+AUDIT_FIELDS=(s3.endpoint=https://s3.example.org s3.bucket=audit s3.region=example-1 image.repository=example.org/audit-copy image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+helm template "${AUDIT_COPY[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
+audit_sets=(); for field in "${AUDIT_FIELDS[@]}"; do audit_sets+=(--set "$field"); done
+helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" > "$OUT/audit-copy-oci.yaml" || { echo "  audit-copy full render failed"; fail=1; }
+for missing in 0 1 2 3 4; do
+  sets=(); for i in 0 1 2 3 4; do [ "$i" = "$missing" ] || sets+=(--set "${AUDIT_FIELDS[$i]}"); done
+  if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with a missing field"; fail=1; fi
+done
+if helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
 helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
@@ -121,7 +132,11 @@ for c in containers:
         if any(s in e['name'] for s in ('PASSWORD', 'PASS', 'KEY')) and 'valueFrom' not in e: errors.append('literal credential in ' + c['name'])
 policy = next(x for x in resources if x['kind'] == 'NetworkPolicy' and x['metadata']['name'] == 'brokers-azurite')
 peers = [p for rule in policy['spec']['ingress'] for p in rule['from']]
-if peers != [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'shp-apps'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit'}}}]: errors.append('azurite ingress is not restricted to audit')
+expected_peers = [
+    {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'shp-apps'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit'}}},
+    {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'data'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'audit-immutable-copy'}}},
+]
+if peers != expected_peers or len(policy['spec']['ingress']) != 1 or policy['spec']['ingress'][0].get('ports') != [{'protocol': 'TCP', 'port': 10000}]: errors.append('azurite ingress is not restricted to audit and audit-immutable-copy on TCP 10000')
 config = next(x for x in resources if x['kind'] == 'ConfigMap' and x['metadata']['name'] == 'rabbitmq-config')
 definitions = json.loads(config['data']['definitions.json'])
 if 'shp-events' not in {x['name'] for x in definitions['exchanges']}: errors.append('missing topic exchange')
@@ -980,6 +995,171 @@ PY
 bash -n tools/restore-oci-backup.sh || fail=1
 bash -n platform/charts/shp-backups/files/backup.sh || fail=1
 bash -n tools/validate.sh || fail=1
+
+echo "== 3k. Immutable audit copy (GOP-19)"
+shellcheck platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
+bash -n platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
+python3 -I - "$OUT" <<'PY_AUDIT' || fail=1
+import os, re, sys, yaml
+out = sys.argv[1]
+def load(name):
+    with open(os.path.join(out, name)) as f: return [d for d in yaml.safe_load_all(f) if d]
+bad = []
+if load("audit-copy-oci-empty.yaml"): bad.append("empty configuration must render no objects")
+docs = load("audit-copy-oci.yaml")
+def one(kind):
+    items = [d for d in docs if d.get("kind") == kind]
+    if len(items) != 1: raise ValueError(f"expected one {kind}")
+    return items[0]
+try:
+    jobs = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "CronJob"}
+    if set(jobs) != {"audit-immutable-copy", "audit-immutable-verify"}: raise ValueError("expected both audit CronJobs")
+    job = jobs["audit-immutable-copy"]["spec"]
+    verify_job = jobs["audit-immutable-verify"]["spec"]
+    if verify_job.get("schedule") != "0 3 * * *" or verify_job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect verification schedule or concurrency")
+    copy_template = job["jobTemplate"]["spec"]["template"]
+    verify_template = verify_job["jobTemplate"]["spec"]["template"]
+    import copy
+    normalized = copy.deepcopy(verify_template)
+    env = normalized["spec"]["containers"][0]["env"]
+    if env.count({"name": "VERIFY_FULL_BUCKET", "value": "true"}) != 1: bad.append("verification job must enable full bucket verification")
+    else: env.remove({"name": "VERIFY_FULL_BUCKET", "value": "true"})
+    if normalized != copy_template: bad.append("verification job pod must match copy job pod")
+    if job.get("schedule") != "*/10 * * * *" or job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect schedule or concurrency")
+    pod = job["jobTemplate"]["spec"]["template"]["spec"]
+    sec = pod["securityContext"]
+    if sec.get("runAsNonRoot") is not True or not sec.get("runAsUser") or sec.get("seccompProfile", {}).get("type") != "RuntimeDefault": bad.append("pod security context is not restricted")
+    for c in pod["containers"]:
+        cs = c.get("securityContext", {})
+        if not re.search(r"@sha256:[a-f0-9]{64}$", c["image"]) or cs.get("allowPrivilegeEscalation") is not False or cs.get("readOnlyRootFilesystem") is not True or "ALL" not in cs.get("capabilities", {}).get("drop", []): bad.append("container image or security context invalid")
+    if one("ExternalSecret")["spec"]["secretStoreRef"] != {"kind": "ClusterSecretStore", "name": "oci-vault"}: bad.append("wrong secret store")
+    policy = one("NetworkPolicy")["spec"]
+    expected = [
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "data"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "azurite"}}}], "ports": [{"protocol": "TCP", "port": 10000}]},
+        {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"protocol": "TCP", "port": 443}]},
+    ]
+    if policy.get("podSelector", {}).get("matchLabels") != {"app.kubernetes.io/name": "audit-immutable-copy"} or policy.get("egress") != expected or policy.get("ingress"): bad.append("network policy differs from the restricted allowlist")
+    with open("platform/charts/shp-audit-copy/files/copy-audit.sh", encoding="utf-8") as f:
+        script = f.read()
+    # Exercise real chain validation, including skipped sequence numbers and corruption.
+    import hashlib, json
+    namespace = {"__name__": "audit_test"}
+    exec(script.split("<<'PYTHON'\n", 1)[1].rsplit("\nPYTHON", 1)[0], namespace)
+    first = "v1/2026/01/01/00/node-1.ndjson"
+    third = "v1/2026/01/01/00/node-3.ndjson"
+    def batch(prev, prev_hash):
+        body = b'{"event":1}\n'
+        header = json.dumps({"type": "batch-header", "prevBatch": prev, "prevHash": prev_hash, "count": 1}).encode() + b"\n"
+        return (header + body, {"batchhash": hashlib.sha256(prev_hash.encode() + body).hexdigest()})
+    genesis = batch(None, "0" * 64)
+    linked = batch(first, genesis[1]["batchhash"])
+    batches = {first: genesis, third: linked}
+    namespace["verify_existing_genesis"](batches, batches.__getitem__)
+    namespace["verify_full_bucket"](batches, batches.__getitem__)
+    fetched = []
+    def track_fetch(key):
+        fetched.append(key)
+        return batches[key]
+    namespace["verify_existing_genesis"](batches, track_fetch)
+    if fetched != [first, third]: bad.append("incremental verification must read genesis and tip")
+    corrupt_tip = {first: genesis, third: (linked[0] + b"tampered", linked[1])}
+    try:
+        namespace["verify_existing_genesis"](corrupt_tip, corrupt_tip.__getitem__)
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        bad.append("incremental verification accepted a corrupt tip")
+    for invalid in (batch(first, "f" * 64), batch("v1/2026/01/01/00/node-2.ndjson", genesis[1]["batchhash"]), (linked[0] + b"tampered", linked[1])):
+        broken = {first: genesis, third: invalid}
+        try:
+            namespace["verify_full_bucket"](broken, broken.__getitem__)
+        except (RuntimeError, ValueError):
+            pass
+        else:
+            bad.append("full verification accepted a tampered or forked chain")
+    # Run the copy loop with a reversed backlog and record storage operations.
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    events = []
+    blobs = [{"name": key, "metadata": batches[key][1], "properties": {"etag": "sealed"}}
+             for key in (third, first)]
+    objects = {}
+    def fake_download(account, endpoint, *args, **kwargs):
+        key, path = args[args.index("--name") + 1], args[args.index("--file") + 1]
+        events.append(("download", key))
+        with open(path, "wb") as f: f.write(batches[key][0])
+        return SimpleNamespace(returncode=0, stderr="")
+    def fake_aws(endpoint, *args, **kwargs):
+        assert args[0] == "put-object"
+        key, path = args[args.index("--key") + 1], args[args.index("--body") + 1]
+        events.append(("put", key))
+        with open(path, "rb") as f: objects[key] = (f.read(), batches[key][1])
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+    def fake_fetch(endpoint, bucket, key, path):
+        events.append(("readback", key))
+        return objects[key]
+    with patch.dict(os.environ, {"S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test", "VERIFY_FULL_BUCKET": "false"}), \
+         patch.dict(namespace, {"list_s3_keys": lambda *a: set(), "az": lambda *a: blobs,
+                                "az_run": fake_download, "aws": fake_aws, "s3_fetch_batch": fake_fetch}):
+        namespace["main"]()
+    if events != [(op, key) for key in (first, third) for op in ("download", "put", "readback")]:
+        bad.append(f"copy loop did not process batches one at a time in order: {events}")
+    if not re.search(r'az\([^)]*"list"[^)]*"--num-results"\s*,\s*"\*"', script):
+        bad.append("copy-audit.sh must pass --num-results '*' to az storage blob list")
+    az_download = re.search(r'az_run\([^)]*"download"[^)]*"--if-match"[^)]*allowed\s*=\s*True', script, re.DOTALL)
+    if not (az_download
+            and all(tok in script for tok in ("ConditionNotMet", "PreconditionFailed", "412"))
+            and re.search(r'(?:412|ConditionNotMet|PreconditionFailed)[\s\S]{0,300}\bcontinue\b', script)):
+        bad.append("copy-audit.sh must handle ETag precondition failures (412/ConditionNotMet/PreconditionFailed) without aborting the loop")
+    if not ("def list_s3_keys(" in script and "existing_s3_keys = list_s3_keys(" in script
+            and 'blob["name"] not in existing_s3_keys' in script and az_download):
+        bad.append("copy-audit.sh must skip existing keys before downloading candidates")
+    main_match = re.search(r'def main\([^)]*\):[\s\S]*?(?=\nif __name__|\Z)', script)
+    main_body = main_match.group(0) if main_match else ""
+    put_object = re.search(r'aws\([^)]*"put-object"', main_body)
+    if not ("compute_existing_tip_by_instance(" in main_body
+            and "s3_head_batchhash(" in main_body
+            and 'candidates.sort(key=lambda blob: (*parse_batch_path(blob["name"]), blob["name"]))' in main_body
+            and 'tip = tip_by_instance.get(instance)' in main_body
+            and put_object and main_body.index('tip = tip_by_instance.get(instance)') < put_object.start()
+            and 'seq <= tip_seq or prev != tip_key or prev_hash.lower() != tip_hash.lower()' in main_body
+            and 'prev is not None or prev_hash != "0" * 64' in main_body
+            and 's3_fetch_batch(endpoint, bucket, key, stage_path)' in main_body[put_object.start():]
+            and 'tip_by_instance[instance] = (seq, key, batch_hash)' in main_body[put_object.start():]
+            and 'os.remove(stage_path)' in main_body[put_object.start():]):
+        bad.append("copy-audit.sh must validate and copy one sorted batch at a time, verify read-back and advance its tip")
+    genesis_fn_match = re.search(r'def verify_existing_genesis\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
+    genesis_fn_body = genesis_fn_match.group(0) if genesis_fn_match else ""
+    full_fn_match = re.search(r'def verify_full_bucket\([^)]*\):[\s\S]*?(?=\ndef |\Z)', script)
+    full_fn_body = full_fn_match.group(0) if full_fn_match else ""
+    main_match = re.search(r'def main\([^)]*\):[\s\S]*?(?=\nif __name__|\Z)', script)
+    main_body = main_match.group(0) if main_match else ""
+    genesis_call = re.search(r'verify_existing_genesis\(\s*existing_s3_keys\b', main_body)
+    full_call = re.search(r'verify_full_bucket\(\s*existing_s3_keys\b', main_body)
+    main_put = re.search(r'aws\([^)]*"put-object"', main_body)
+    if not (genesis_fn_body
+            and "validate(" in genesis_fn_body
+            and '"0" * 64' in genesis_fn_body
+            and genesis_call
+            and main_put
+            and genesis_call.start() < main_put.start()
+            and re.search(r'if\s+existing_s3_keys\s*:[\s\S]{0,400}else\s*:\s*\n\s*verify_existing_genesis\(\s*existing_s3_keys\b', main_body)):
+        bad.append("copy-audit.sh must call verify_existing_genesis unconditionally on existing_s3_keys before put-object")
+    if not (full_fn_body
+            and "validate(" in full_fn_body
+            and '"0" * 64' in full_fn_body
+            and "duplicate genesis batch" in full_fn_body
+            and '"VERIFY_FULL_BUCKET"' in main_body
+            and full_call
+            and main_put
+            and full_call.start() < main_put.start()
+            and re.search(r'if\s+verify_full_enabled\s*:\s*\n\s*verify_full_bucket\(\s*existing_s3_keys\b', main_body)):
+        bad.append("copy-audit.sh must define verify_full_bucket and trigger it via VERIFY_FULL_BUCKET on existing_s3_keys before put-object")
+except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
+print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
+sys.exit(bool(bad))
+PY_AUDIT
 
 echo "== 4. Required placeholders still empty"
 empty=$(grep -rnE '^\s*(acrLoginServer|vaultOcid|compartmentOcid|region|hostname|acmeEmail|OIDC_AUTHORITY|OIDC_AUDIENCE|repository|clientId|SPRING_DATASOURCE_URL|SPRING_DATASOURCE_USERNAME|storageAccount|host|user|tenantId|name|issuer): ""' envs || true)

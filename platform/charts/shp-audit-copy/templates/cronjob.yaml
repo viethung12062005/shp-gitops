@@ -1,0 +1,68 @@
+{{- if include "shp-audit-copy.configured" . }}
+{{- range $verify := list false true }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ if $verify }}audit-immutable-verify{{ else }}audit-immutable-copy{{ end }}
+  namespace: {{ $.Values.namespace }}
+  labels: {{- include "shp-audit-copy.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ if $verify }}{{ $.Values.verifySchedule | default "0 3 * * *" | quote }}{{ else }}"*/10 * * * *"{{ end }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 540
+      template:
+        metadata:
+          labels: {{- include "shp-audit-copy.labels" $ | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: audit-copy
+              image: {{ printf "%s@%s" $.Values.image.repository $.Values.image.digest | quote }}
+              imagePullPolicy: IfNotPresent
+              command: [bash, /scripts/copy-audit.sh]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              resources: {{- toYaml $.Values.resources | nindent 16 }}
+              env:
+                {{- if $verify }}
+                - { name: VERIFY_FULL_BUCKET, value: "true" }
+                {{- end }}
+                - { name: HOME, value: /tmp }
+                - { name: S3_ENDPOINT, value: {{ $.Values.s3.endpoint | quote }} }
+                - { name: S3_BUCKET, value: {{ $.Values.s3.bucket | quote }} }
+                - { name: AWS_DEFAULT_REGION, value: {{ $.Values.s3.region | quote }} }
+                - name: AZURE_STORAGE_ACCOUNT
+                  valueFrom: { secretKeyRef: { name: audit-copy-credentials, key: azurite-audit-account } }
+                - name: AZURE_STORAGE_KEY
+                  valueFrom: { secretKeyRef: { name: audit-copy-credentials, key: azurite-audit-key } }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: audit-copy-credentials, key: audit-s3-access-key } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: audit-copy-credentials, key: audit-s3-secret-key } }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap: { name: audit-copy-script }
+            - name: tmp
+              emptyDir: { sizeLimit: 64Mi }
+{{- end }}
+{{- end }}
