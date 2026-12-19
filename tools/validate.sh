@@ -714,7 +714,11 @@ for d in external:
     for item in spec["data"]:
         if set(item) != {"secretKey", "remoteRef"} or set(item["remoteRef"]) != {"key"}: bad.append(f"{name}: data entry is not a plain Vault reference: {sorted(item)}")
 need = {("monitoring", "grafana-admin"): {"admin-user", "admin-password"}, ("shp-apps", "shp-clinical-keys"): {"national-id-enc-key", "national-id-hash-key"},
-        ("shp-apps", "shp-object-storage"): {"s3-access-key", "s3-secret-key"}, ("shp-apps", "shp-llm-credentials"): {"llm-api-key"},
+        ("shp-apps", "shp-object-storage"): {"s3-access-key", "s3-secret-key"},
+        ("shp-apps", "shp-llm-credentials"): {"deepseek-api-key", "gemini-api-key"},
+        ("shp-apps", "shp-opensearch"): {"opensearch-username", "opensearch-password"},
+        ("shp-apps", "shp-ai-db"): {"mongodb-uri"},
+        ("shp-apps", "shp-ai-broker"): {"rabbitmq-url"},
         ("shp-apps", "shp-backup-keys"): {"backup-age-public-key"}, ("data", "redis-credentials"): {"redis-password"},
         ("data", "rabbitmq-credentials"): {"rabbitmq-default-user", "rabbitmq-default-pass"},
         ("data", "azurite-audit-credentials"): {"azurite-audit-account", "azurite-audit-key"},
