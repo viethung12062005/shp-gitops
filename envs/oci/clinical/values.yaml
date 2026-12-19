@@ -2,7 +2,7 @@
 nameOverride: clinical
 image:
   repository: ghcr.io/viethung12062005/shp-clinical
-  digest: "sha256:6d8f3aa9cfa4d668c828ddcc5bce1ba887d87cd25dbd9ae1edd181b2df82f088"
+  digest: "sha256:2ec1a5868434d74395d9cee442daf37f212d99ba46dbd73903676def2f84a41b"
 env:
   OTEL_SERVICE_NAME: clinical
   OIDC_AUDIENCE: svc-clinical
@@ -11,17 +11,17 @@ env:
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
-  requests: { cpu: 100m, memory: 512Mi }
-  limits: { memory: 640Mi }
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 640Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_MONGODB_URI, secretName: shp-clinical-db, key: mongodb-uri }
-  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: SHP_CLINICAL_NATIONAL_ID_ENC_KEY, secretName: shp-clinical-keys, key: national-id-enc-key }
-  - { name: SHP_CLINICAL_NATIONAL_ID_HASH_KEY, secretName: shp-clinical-keys, key: national-id-hash-key }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-clinical }
+  - {name: SPRING_MONGODB_URI, secretName: shp-clinical-db, key: mongodb-uri}
+  - {name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password}
+  - {name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user}
+  - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
+  - {name: SHP_CLINICAL_NATIONAL_ID_ENC_KEY, secretName: shp-clinical-keys, key: national-id-enc-key}
+  - {name: SHP_CLINICAL_NATIONAL_ID_HASH_KEY, secretName: shp-clinical-keys, key: national-id-hash-key}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-clinical}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -29,38 +29,38 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # Redis
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports:
-        - { port: 6379, protocol: TCP }
+        - {port: 6379, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
