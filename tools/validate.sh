@@ -309,8 +309,8 @@ else:
         print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
     expected = {"/Prometheus": ("100m", "768Mi", "896Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
                 "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "256Mi", "512Mi"),
-                "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "128Mi", "224Mi"),
-                "/grafana-sc-dashboard": ("10m", "64Mi", "96Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
+                "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "192Mi", "384Mi"),
+                "/grafana-sc-dashboard": ("10m", "64Mi", "128Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
                 "/node-exporter": ("10m", "32Mi", "64Mi")}
     for suffix, want in expected.items():
         found = [v for k, v in sizes.items() if k.endswith(suffix)]

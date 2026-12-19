@@ -95,6 +95,9 @@ spec:
                 description: "SHP internal OpenSearch user"
               EOF
               chmod 0600 /security-config/internal_users.yml
+              cp /tls-src/tls.crt /tls-src/ca.crt /tls-pkcs8/
+              openssl pkcs8 -topk8 -nocrypt -in /tls-src/tls.key -out /tls-pkcs8/tls.key
+              chmod 0400 /tls-pkcs8/tls.key
           env:
             - name: OPENSEARCH_USERNAME
               valueFrom: { secretKeyRef: { name: {{ $os.credentialsSecretName }}, key: opensearch-username } }
@@ -105,6 +108,8 @@ spec:
             limits: { memory: 512Mi }
           volumeMounts:
             - { name: security-config, mountPath: /security-config }
+            - { name: tls, mountPath: /tls-src, readOnly: true }
+            - { name: tls-pkcs8, mountPath: /tls-pkcs8 }
       containers:
         - name: opensearch
           image: {{ $os.image.repository }}:{{ $os.image.tag }}@{{ $digest }}
@@ -145,7 +150,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /usr/share/opensearch/data }
             - { name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml, readOnly: true }
-            - { name: tls, mountPath: /usr/share/opensearch/config/tls, readOnly: true }
+            - { name: tls-pkcs8, mountPath: /usr/share/opensearch/config/tls, readOnly: true }
             - { name: security-config, mountPath: /usr/share/opensearch/config/opensearch-security, readOnly: true }
       volumes:
         - name: config
@@ -154,6 +159,8 @@ spec:
           secret:
             secretName: {{ $os.tlsSecretName }}
             defaultMode: 0400
+        - name: tls-pkcs8
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
         - name: security-config
           emptyDir: { medium: Memory, sizeLimit: 4Mi }
   volumeClaimTemplates:
