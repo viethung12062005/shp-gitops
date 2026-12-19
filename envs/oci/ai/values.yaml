@@ -2,7 +2,7 @@
 nameOverride: ai
 image:
   repository: ghcr.io/viethung12062005/shp-ai
-  digest: ""
+  digest: "sha256:c121ec0b021c400b63da6625e3f9085dce56e20104025ff184ff13531fb84f4f"
 env:
   SHP_ENV: prod
   OTEL_SERVICE_NAME: ai
@@ -15,8 +15,8 @@ env:
   OCR_CONTAINER: shp-ocr
   BLOB_STORE_PROVIDER: s3
   S3_PATH_STYLE: "true"
-  S3_ENDPOINT_URL: ""               # FILL IN: https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
-  S3_REGION: ""                     # FILL IN: OCI region, for example ap-singapore-1
+  S3_ENDPOINT_URL: "https://axer6cuadi59.compat.objectstorage.ap-singapore-1.oraclecloud.com"
+  S3_REGION: "ap-singapore-1"
   OPENSEARCH_URL: "https://opensearch.data.svc.cluster.local:9200"
   OPENSEARCH_CA_CERT: "/etc/shp-ca/ca.crt"
   OLLAMA_URL: "http://ollama.data.svc.cluster.local:11434"

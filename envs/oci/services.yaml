@@ -4,7 +4,7 @@
 # in shp-apps (platform/charts/shp-secrets, ADR-0025). Helm replaces lists, so secretEnv and networkPolicy.egress are
 # repeated in each envs/oci/<service>/values.yaml with only what that service uses.
 env:
-  OIDC_AUTHORITY: ""        # FILL IN: https://<gateway.hostname>/idp/realms/shp
+  OIDC_AUTHORITY: "https://161-118-219-146.sslip.io/idp/realms/shp"
   OIDC_AUDIENCE: shp-api
   SHP_REQUIRE_MFA_FOR_STAFF: "true"
   # Traces and metrics: OpenTelemetry Collector (observability); the collector ships logs to Loki, services do not.

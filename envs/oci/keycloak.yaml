@@ -3,7 +3,7 @@
 replicaCount: 1
 pdb:
   enabled: false
-hostname: ""                # public host of the platform (issuer = https://<hostname>/idp/realms/shp)
+hostname: "161-118-219-146.sslip.io" # public host of the platform (issuer = https://<hostname>/idp/realms/shp)
 
 image:                      # optimized arm64 SHP image (application repo, identity/keycloak/Dockerfile)
   repository: ghcr.io/viethung12062005/shp-keycloak
@@ -27,10 +27,10 @@ externalSecret:
 
 smtp:                       # OCI Email Delivery
   enabled: true
-  host: ""                  # smtp.email.<region>.oci.oraclecloud.com
+  host: "smtp.gmail.com"
   port: 587
-  from: ""                  # approved sender address
-  user: ""                  # SMTP credential user name (the password is keycloak-smtp-password in Vault)
+  from: "viethung12062005@gmail.com"
+  user: "viethung12062005@gmail.com"
 
 realm:
   importFile: files/realm-shp-oci.json

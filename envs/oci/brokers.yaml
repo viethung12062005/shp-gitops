@@ -6,4 +6,4 @@ azurite:
   image: { digest: "sha256:9286f77244d1f4cc9c97d1603bfec3f0dae0ead0d777f8f0e853ad8590563e8a" }
 smtp:
   image: { repository: docker.io/foxcpp/maddy, tag: "0.7.1", digest: "sha256:07ef1c8021e05e43d6f05db00bafa6f420469eec31f255363871b57c8fa1596d" }
-  relayHost: "" # FILL IN: OCI Email Delivery SMTP endpoint and port 587
+  relayHost: "smtp.gmail.com:587"
