@@ -1,3 +1,7 @@
-# Values of platform/charts/shp-internal-ca on the OCI cluster (GOP-23). The chart defaults apply.
+# Values of platform/charts/shp-internal-ca on the OCI cluster (GOP-23).
+# trust-manager is not installed on the single OCI VM; Kyverno (already installed) synchronizes ONLY the public CA
+# certificate (tls.crt -> key ca.crt, never tls.key) into ConfigMap shp-internal-ca-bundle across target namespaces.
 trustBundle:
   enabled: false            # needs trust-manager, which is not installed
+  kyvernoSync:
+    enabled: true

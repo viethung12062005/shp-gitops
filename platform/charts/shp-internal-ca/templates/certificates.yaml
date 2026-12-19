@@ -9,6 +9,9 @@ metadata:
   namespace: {{ .namespace }}
 spec:
   secretName: {{ .name }}-tls
+  {{- with .commonName }}
+  commonName: {{ . }}
+  {{- end }}
   duration: {{ $.Values.leaf.duration }}
   renewBefore: {{ $.Values.leaf.renewBefore }}
   privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }

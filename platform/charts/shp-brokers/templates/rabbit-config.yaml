@@ -25,6 +25,15 @@ data:
           "arguments": {}
         },
         {
+          "name": "DLX",
+          "vhost": "/",
+          "type": "direct",
+          "durable": true,
+          "auto_delete": false,
+          "internal": false,
+          "arguments": {}
+        },
+        {
           "name": "shp-events.dlx",
           "vhost": "/",
           "type": "direct",
@@ -36,34 +45,12 @@ data:
       ],
       "queues": [
         {
-          "name": "shp-events.clinical",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "clinical"
-          }
-        },
-        {
           "name": "shp-events.clinical.dlq",
           "vhost": "/",
           "durable": true,
           "auto_delete": false,
           "arguments": {
             "x-queue-type": "quorum"
-          }
-        },
-        {
-          "name": "shp-events.scheduling",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "scheduling"
           }
         },
         {
@@ -76,34 +63,12 @@ data:
           }
         },
         {
-          "name": "shp-events.notification",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "notification"
-          }
-        },
-        {
           "name": "shp-events.notification.dlq",
           "vhost": "/",
           "durable": true,
           "auto_delete": false,
           "arguments": {
             "x-queue-type": "quorum"
-          }
-        },
-        {
-          "name": "shp-events.document",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "document"
           }
         },
         {
@@ -116,34 +81,12 @@ data:
           }
         },
         {
-          "name": "shp-events.audit",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "audit"
-          }
-        },
-        {
           "name": "shp-events.audit.dlq",
           "vhost": "/",
           "durable": true,
           "auto_delete": false,
           "arguments": {
             "x-queue-type": "quorum"
-          }
-        },
-        {
-          "name": "shp-events.ai",
-          "vhost": "/",
-          "durable": true,
-          "auto_delete": false,
-          "arguments": {
-            "x-queue-type": "quorum",
-            "x-dead-letter-exchange": "shp-events.dlx",
-            "x-dead-letter-routing-key": "ai"
           }
         },
         {
@@ -158,11 +101,11 @@ data:
       ],
       "bindings": [
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.clinical",
+          "destination": "shp-events.clinical.dlq",
           "destination_type": "queue",
-          "routing_key": "clinical.#",
+          "routing_key": "shp-events.clinical.dlq",
           "arguments": {}
         },
         {
@@ -174,11 +117,11 @@ data:
           "arguments": {}
         },
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.scheduling",
+          "destination": "shp-events.scheduling.dlq",
           "destination_type": "queue",
-          "routing_key": "scheduling.#",
+          "routing_key": "shp-events.scheduling.dlq",
           "arguments": {}
         },
         {
@@ -190,11 +133,11 @@ data:
           "arguments": {}
         },
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.notification",
+          "destination": "shp-events.notification.dlq",
           "destination_type": "queue",
-          "routing_key": "notification.#",
+          "routing_key": "shp-events.notification.dlq",
           "arguments": {}
         },
         {
@@ -206,11 +149,11 @@ data:
           "arguments": {}
         },
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.document",
+          "destination": "shp-events.document.dlq",
           "destination_type": "queue",
-          "routing_key": "document.#",
+          "routing_key": "shp-events.document.dlq",
           "arguments": {}
         },
         {
@@ -222,11 +165,11 @@ data:
           "arguments": {}
         },
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.audit",
+          "destination": "shp-events.audit.dlq",
           "destination_type": "queue",
-          "routing_key": "audit.#",
+          "routing_key": "shp-events.audit.dlq",
           "arguments": {}
         },
         {
@@ -238,11 +181,11 @@ data:
           "arguments": {}
         },
         {
-          "source": "shp-events",
+          "source": "DLX",
           "vhost": "/",
-          "destination": "shp-events.ai",
+          "destination": "shp-events.ai.dlq",
           "destination_type": "queue",
-          "routing_key": "ai.#",
+          "routing_key": "shp-events.ai.dlq",
           "arguments": {}
         },
         {

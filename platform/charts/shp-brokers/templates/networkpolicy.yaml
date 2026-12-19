@@ -19,6 +19,7 @@ spec:
   ingress:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-apps } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
       ports: [{ protocol: TCP, port: 5672 }]
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
@@ -93,7 +94,9 @@ spec:
           podSelector: { matchLabels: { app.kubernetes.io/name: notification } }
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
           podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
-      ports: [{ protocol: TCP, port: 1587 }]
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports: [{ protocol: TCP, port: 1587 }, { protocol: TCP, port: 587 }]
   egress:
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }

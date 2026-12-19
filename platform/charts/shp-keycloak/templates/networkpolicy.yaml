@@ -28,11 +28,13 @@ spec:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.appsNamespace }} } }
       ports: [ { port: 8080, protocol: TCP } ]
-    # Replica to replica cluster traffic
+    # Replica to replica cluster traffic and self-calls to otp.tokenUrl on :8080
     - from:
         - podSelector:
             matchLabels: {{- include "shp-keycloak.selector" . | nindent 14 }}
-      ports: [ { port: 7800, protocol: TCP } ]
+      ports:
+        - { port: 7800, protocol: TCP }
+        - { port: 8080, protocol: TCP }
     {{- with .Values.networkPolicy.adminCidrs }}
     - from:
         {{- range . }}
@@ -49,7 +51,9 @@ spec:
     - to:
         - podSelector:
             matchLabels: {{- include "shp-keycloak.selector" . | nindent 14 }}
-      ports: [ { port: 7800, protocol: TCP } ]
+      ports:
+        - { port: 7800, protocol: TCP }
+        - { port: 8080, protocol: TCP }
     # IAM PostgreSQL: the database pods (in-cluster) or the private endpoint range
     - to:
         {{- if .Values.database.namespace }}
@@ -60,6 +64,7 @@ spec:
         - ipBlock: { cidr: {{ .Values.database.egressCidr | quote }} }
         {{- end }}
       ports: [ { port: {{ .Values.database.port }}, protocol: TCP } ]
+    {{- if .Values.kubernetesClientAuth.enabled }}
     {{- with .Values.kubernetesClientAuth.apiServer.cidrs }}
     # API server: discovery + JWKS of an in-cluster issuer
     - to:
@@ -71,13 +76,14 @@ spec:
         - { port: {{ . }}, protocol: TCP }
         {{- end }}
     {{- end }}
+    {{- end }}
     {{- if .Values.smtp.enabled }}
     # Mail relay (public)
     - to:
         - ipBlock: { cidr: 0.0.0.0/0, except: [ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 ] }
       ports: [ { port: {{ .Values.smtp.port }}, protocol: TCP } ]
     {{- end }}
-    {{- if .Values.kubernetesClientAuth.egress }}
+    {{- if and .Values.kubernetesClientAuth.enabled .Values.kubernetesClientAuth.egress }}
     # OIDC discovery + JWKS of the cluster (service-account client authentication, IAM-02)
     - to:
         - ipBlock: { cidr: 0.0.0.0/0, except: [ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 ] }

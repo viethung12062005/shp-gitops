@@ -1,6 +1,7 @@
 # web on OCI. No Application until image.digest is set. authority in config.json: https://<gateway.hostname>/idp/realms/shp.
+nameOverride: web
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-web
   digest: ""
 env:
   OTEL_SERVICE_NAME: web
@@ -16,11 +17,10 @@ configFiles:
     content: |
       {"authMode": "oidc", "authority": "", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
   # GOP-21: replaces the image's header file (web/nginx-security-headers.conf in the application repository; keep both
-  # in step). Only connect-src differs: direct presigned PUT/GET to the S3-compatible endpoint of ap-singapore-1 (the one
-  # document uses). A CSP wildcard is valid only as the leftmost label, so the region is spelled out.
+  # in step). blob: in img-src and frame-src allows inline document/extraction previews under COEP: require-corp.
   - path: /etc/nginx/shp-security-headers.conf
     content: |
-      add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://*.compat.objectstorage.ap-singapore-1.oraclecloud.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+      add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://*.compat.objectstorage.ap-singapore-1.oraclecloud.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
       add_header X-Content-Type-Options nosniff always;
       add_header X-Frame-Options DENY always;
       add_header Referrer-Policy no-referrer always;

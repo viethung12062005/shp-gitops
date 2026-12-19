@@ -1,6 +1,7 @@
 # scheduling on OCI. No Application until image.digest is set. Data settings: GOP-13.
+nameOverride: scheduling
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-scheduling
   digest: ""
 env:
   OTEL_SERVICE_NAME: scheduling

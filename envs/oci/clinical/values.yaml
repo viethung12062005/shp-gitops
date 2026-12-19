@@ -1,6 +1,7 @@
 # clinical on OCI. No Application until image.digest is set. Data settings: GOP-13.
+nameOverride: clinical
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-clinical
   digest: ""
 env:
   OTEL_SERVICE_NAME: clinical
@@ -15,8 +16,8 @@ secretEnv:
   - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
   - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
   - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: SHP_NATIONAL_ID_ENCRYPTION_KEY, secretName: shp-clinical-keys, key: national-id-enc-key }
-  - { name: SHP_NATIONAL_ID_HASH_KEY, secretName: shp-clinical-keys, key: national-id-hash-key }
+  - { name: SHP_CLINICAL_NATIONAL_ID_ENC_KEY, secretName: shp-clinical-keys, key: national-id-enc-key }
+  - { name: SHP_CLINICAL_NATIONAL_ID_HASH_KEY, secretName: shp-clinical-keys, key: national-id-hash-key }
   - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-clinical }
 networkPolicy:
   enabled: true

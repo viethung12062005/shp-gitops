@@ -44,3 +44,98 @@ spec:
       matchExpressions:
         - { key: kubernetes.io/metadata.name, operator: In, values: {{ toJson .Values.trustBundle.namespaces }} }
 {{- end }}
+{{- if (.Values.trustBundle.kyvernoSync).enabled }}
+---
+# Least-privilege Role in caNamespace so Kyverno can read ONLY Secret shp-internal-root-ca and publish its public
+# certificate (tls.crt -> ca.crt; never tls.key) into ConfigMap shp-internal-ca-bundle without needing trust-manager.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shp-kyverno-read-internal-root-ca
+  namespace: {{ .Values.caNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [shp-internal-root-ca]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shp-kyverno-read-internal-root-ca
+  namespace: {{ .Values.caNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: shp-kyverno-read-internal-root-ca
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: {{ .Values.trustBundle.kyvernoSync.kyvernoNamespace }}
+  - kind: ServiceAccount
+    name: kyverno-admission-controller
+    namespace: {{ .Values.trustBundle.kyvernoSync.kyvernoNamespace }}
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: shp-sync-internal-ca-bundle
+  annotations:
+    policies.kyverno.io/title: "Publish internal root CA public certificate as ConfigMap shp-internal-ca-bundle"
+spec:
+  background: true
+  rules:
+    {{- range $ns := .Values.trustBundle.namespaces }}
+    - name: sync-ca-bundle-{{ $ns }}
+      match:
+        any:
+          - resources:
+              kinds: [Secret]
+              namespaces: [{{ $.Values.caNamespace }}]
+              names: [shp-internal-root-ca]
+      preconditions:
+        all:
+          - key: "{{ `{{ request.object.data.\"tls.crt\" || '' }}` }}"
+            operator: NotEquals
+            value: ""
+      generate:
+        generateExisting: true
+        synchronize: true
+        apiVersion: v1
+        kind: ConfigMap
+        name: shp-internal-ca-bundle
+        namespace: {{ $ns }}
+        data:
+          data:
+            ca.crt: "{{ `{{ base64_decode(request.object.data.\"tls.crt\") }}` }}"
+    {{- end }}
+    - name: sync-ca-bundle-on-namespace
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+              names: {{ toJson .Values.trustBundle.namespaces }}
+      context:
+        - name: rootca
+          apiCall:
+            urlPath: "/api/v1/namespaces/{{ .Values.caNamespace }}/secrets/shp-internal-root-ca"
+            jmesPath: 'data."tls.crt" || ``'
+      preconditions:
+        all:
+          - key: "{{ `{{ rootca }}` }}"
+            operator: NotEquals
+            value: ""
+      generate:
+        generateExisting: true
+        synchronize: true
+        apiVersion: v1
+        kind: ConfigMap
+        name: shp-internal-ca-bundle
+        namespace: "{{ `{{ request.object.metadata.name }}` }}"
+        data:
+          data:
+            ca.crt: "{{ `{{ base64_decode(rootca) }}` }}"
+{{- end }}

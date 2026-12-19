@@ -86,6 +86,12 @@ externalSecrets:
   - name: shp-ai-broker
     namespace: shp-apps
     data: { rabbitmq-url: ai-rabbitmq-url }                       # full AMQP connection URI read as RABBITMQ_URL by ai
+  - name: shp-ml-db
+    namespace: shp-apps
+    data: { mongodb-uri: ml-mongodb-uri }                         # full MongoDB connection URI read as MONGODB_URI by ml
+  - name: shp-ml-broker
+    namespace: shp-apps
+    data: { rabbitmq-url: ml-rabbitmq-url }                       # full AMQP connection URI read as RABBITMQ_URL by ml
   - name: shp-redis
     namespace: shp-apps
     data: { redis-password: redis-password }
@@ -94,10 +100,14 @@ externalSecrets:
     data: { rabbitmq-default-user: rabbitmq-default-user, rabbitmq-default-pass: rabbitmq-default-pass }
   - name: shp-audit-storage
     namespace: shp-apps
-    data: { azurite-audit-account: azurite-audit-account, azurite-audit-key: azurite-audit-key }
+    data:
+      azurite-audit-account: azurite-audit-account
+      azurite-audit-key: azurite-audit-key
+      connection-string: azurite-audit-connection-string
   - name: shp-oidc-clients                # each service reads only its own key
     namespace: shp-apps
     data:
+      shp-api: keycloak-client-secret-shp-api
       svc-gateway: keycloak-client-secret-svc-gateway
       svc-scheduling: keycloak-client-secret-svc-scheduling
       svc-clinical: keycloak-client-secret-svc-clinical

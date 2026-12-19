@@ -4,10 +4,14 @@ leaf:
   duration: 2160h       # 90 days
   renewBefore: 720h     # 30 days
 # trust-manager is not installed yet. Enabled, the chart renders a Bundle that copies the CA certificate into ConfigMap
-# shp-internal-ca-bundle of each listed namespace (docs/tls-and-routes.md).
+# shp-internal-ca-bundle of each listed namespace (docs/tls-and-routes.md). Without trust-manager, kyvernoSync publishes
+# ONLY the public certificate (tls.crt -> ConfigMap shp-internal-ca-bundle key ca.crt; never tls.key) via Kyverno.
 trustBundle:
   enabled: false
   namespaces: [data, shp-apps, shp-iam, monitoring, observability]
+  kyvernoSync:
+    enabled: false
+    kyvernoNamespace: kyverno
 # One server certificate each, in Secret <name>-tls (tls.crt, tls.key, ca.crt). `service` defaults to `name`;
 # `extraServices` adds more Service names to the same certificate.
 # A certificate only creates the Secret; the server must still be configured to use it.
@@ -19,8 +23,8 @@ certificates:
   - { name: rabbitmq, namespace: data }
   - { name: azurite, namespace: data }          # the audit blob store of this cluster (in the place of MinIO)
   - { name: smtp, namespace: data }
-  - { name: opensearch, namespace: data }       # not deployed on OCI yet
-  - { name: ollama, namespace: data }           # not deployed on OCI yet
+  - { name: opensearch, namespace: data, commonName: opensearch.data.svc.cluster.local, clientAuth: true }
+  - { name: ollama, namespace: data }
   - { name: mlflow, namespace: data }           # not deployed on OCI yet
   - { name: keycloak, namespace: shp-iam, headless: keycloak-headless }
   # prometheus.monitoring (platform/observability/prometheus-service.yaml) and the chart's own Service

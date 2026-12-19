@@ -1,0 +1,208 @@
+{{- if .Values.opensearch.enabled }}
+{{- $os := .Values.opensearch }}
+{{- $full := "opensearch" }}
+{{- $digest := required "opensearch.image.digest is required (sha256:...)" $os.image.digest }}
+# Single-node OpenSearch with the security plugin enabled and TLS served from Secret {{ $os.tlsSecretName }}
+# (issued by ClusterIssuer shp-internal-ca). Internal admin/service credentials come from OCI Vault via
+# ExternalSecret {{ $os.credentialsSecretName }}. ClusterIP only, zero external ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "shp-data.selector" $full | nindent 4 }}
+  ports:
+    - { name: https, port: 9200, targetPort: https, protocol: TCP }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opensearch-config
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+data:
+  opensearch.yml: |
+    cluster.name: shp-opensearch
+    network.host: 0.0.0.0
+    discovery.type: single-node
+    plugins.security.disabled: false
+    plugins.security.allow_default_init_securityindex: true
+    plugins.security.ssl.transport.pemcert_filepath: tls/tls.crt
+    plugins.security.ssl.transport.pemkey_filepath: tls/tls.key
+    plugins.security.ssl.transport.pemtrustedcas_filepath: tls/ca.crt
+    plugins.security.ssl.transport.enforce_hostname_verification: false
+    plugins.security.ssl.http.enabled: true
+    plugins.security.ssl.http.pemcert_filepath: tls/tls.crt
+    plugins.security.ssl.http.pemkey_filepath: tls/tls.key
+    plugins.security.ssl.http.pemtrustedcas_filepath: tls/ca.crt
+    plugins.security.nodes_dn:
+      - "CN=opensearch.{{ .Values.namespace }}.svc.cluster.local"
+    plugins.security.authcz.admin_dn:
+      - "CN=opensearch-admin.{{ .Values.namespace }}.svc.cluster.local"
+    plugins.security.restapi.roles_enabled:
+      - "all_access"
+      - "security_rest_api_access"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  serviceName: {{ $full }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Build internal_users.yml in memory from the ExternalSecret credentials so no password or hash is in git.
+        - name: security-init
+          image: {{ $os.image.repository }}:{{ $os.image.tag }}@{{ $digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              cp -R /usr/share/opensearch/config/opensearch-security/* /security-config/
+              HASH="$(/usr/share/opensearch/plugins/opensearch-security/tools/hash.sh -p "$OPENSEARCH_PASSWORD" | grep '^\$2' | tail -n 1)"
+              test -n "$HASH"
+              cat > /security-config/internal_users.yml <<EOF
+              _meta:
+                type: "internalusers"
+                config_version: 2
+              ${OPENSEARCH_USERNAME}:
+                hash: "${HASH}"
+                reserved: true
+                backend_roles:
+                  - "admin"
+                description: "SHP internal OpenSearch user"
+              EOF
+              chmod 0600 /security-config/internal_users.yml
+          env:
+            - name: OPENSEARCH_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $os.credentialsSecretName }}, key: opensearch-username } }
+            - name: OPENSEARCH_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $os.credentialsSecretName }}, key: opensearch-password } }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: security-config, mountPath: /security-config }
+      containers:
+        - name: opensearch
+          image: {{ $os.image.repository }}:{{ $os.image.tag }}@{{ $digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - { name: https, containerPort: 9200, protocol: TCP }
+          env:
+            - { name: discovery.type, value: single-node }
+            - { name: DISABLE_INSTALL_DEMO_CONFIG, value: "true" }
+            - { name: OPENSEARCH_JAVA_OPTS, value: {{ $os.javaOpts | quote }} }
+            - name: OPENSEARCH_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $os.credentialsSecretName }}, key: opensearch-username } }
+            - name: OPENSEARCH_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $os.credentialsSecretName }}, key: opensearch-password } }
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  curl -fsS --cacert /usr/share/opensearch/config/tls/ca.crt
+                  --resolve "opensearch.{{ .Values.namespace }}.svc.cluster.local:9200:127.0.0.1"
+                  -u "${OPENSEARCH_USERNAME}:${OPENSEARCH_PASSWORD}"
+                  "https://opensearch.{{ .Values.namespace }}.svc.cluster.local:9200/_cluster/health?wait_for_status=yellow&timeout=2s"
+                  >/dev/null
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 18
+          livenessProbe:
+            tcpSocket: { port: https }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml $os.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /usr/share/opensearch/data }
+            - { name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml, readOnly: true }
+            - { name: tls, mountPath: /usr/share/opensearch/config/tls, readOnly: true }
+            - { name: security-config, mountPath: /usr/share/opensearch/config/opensearch-security, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: opensearch-config }
+        - name: tls
+          secret:
+            secretName: {{ $os.tlsSecretName }}
+            defaultMode: 0400
+        - name: security-config
+          emptyDir: { medium: Memory, sizeLimit: 4Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $os.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $os.storage.size }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $os.credentialsSecretName }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.externalSecret.refreshInterval }}
+  secretStoreRef:
+    kind: {{ .Values.externalSecret.storeRef.kind }}
+    name: {{ .Values.externalSecret.storeRef.name }}
+  target:
+    name: {{ $os.credentialsSecretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: opensearch-username
+      remoteRef: { key: {{ $os.usernameSecret }} }
+    - secretKey: opensearch-password
+      remoteRef: { key: {{ $os.passwordSecret }} }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "shp-data.clientsFrom" (dict "clients" $os.clients "port" 9200) | nindent 4 }}
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+{{- end }}

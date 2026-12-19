@@ -1,7 +1,8 @@
 # ml on OCI. No Application until image.digest is set. Data settings: GOP-13. No canary yet: the single node
 # has no room reserved for a second ml pod (docs/04-devops/oci-k3d-runtime.md section 5).
+nameOverride: ml
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-ml
   digest: ""
 env:
   OTEL_SERVICE_NAME: ml
@@ -10,9 +11,9 @@ resources:
   limits: { memory: 768Mi }
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ml }
+  - { name: MONGODB_URI, secretName: shp-ml-db, key: mongodb-uri }
+  - { name: RABBITMQ_URL, secretName: shp-ml-broker, key: rabbitmq-url }
+  - { name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ml }
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -37,6 +38,12 @@ networkPolicy:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
       ports:
         - { port: 4318, protocol: TCP }
+    # MongoDB (replica set rs0, single member)
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+      ports:
+        - { port: 27017, protocol: TCP }
     # RabbitMQ
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }

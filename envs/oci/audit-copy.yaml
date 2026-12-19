@@ -3,5 +3,5 @@ s3:
   bucket: ""    # FILL IN: immutable bucket name
   region: ""    # FILL IN: S3 signing region
 image:
-  repository: ""  # FILL IN: copy tool image
+  repository: ghcr.io/viethung12062005/shp-audit-copy
   digest: ""      # FILL IN: pipeline-provided image digest

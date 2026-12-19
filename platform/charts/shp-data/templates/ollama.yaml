@@ -1,0 +1,128 @@
+{{- if .Values.ollama.enabled }}
+{{- $o := .Values.ollama }}
+{{- $full := "ollama" }}
+{{- $digest := required "ollama.image.digest is required (sha256:...)" $o.image.digest }}
+# Ollama embeddings server (bge-m3 only) on OCI Ampere A1 arm64. ClusterIP only, zero external ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "shp-data.selector" $full | nindent 4 }}
+  ports:
+    - { name: http, port: 11434, targetPort: http, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+  labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 4 }}
+spec:
+  serviceName: {{ $full }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "shp-data.labels" (dict "name" $full "root" $) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: ollama
+          image: {{ $o.image.repository }}:{{ $o.image.tag }}@{{ $digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {{- include "shp-data.containerSecurityContext" . | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              /bin/ollama serve &
+              srv=$!
+              trap 'kill -TERM "$srv" 2>/dev/null; wait "$srv"' TERM INT
+              (
+                until /bin/ollama list >/dev/null 2>&1; do sleep 2; done
+                until /bin/ollama show {{ $o.model | quote }} >/dev/null 2>&1; do
+                  /bin/ollama pull {{ $o.model | quote }} || sleep 10
+                done
+              ) &
+              wait "$srv"
+          ports:
+            - { name: http, containerPort: 11434, protocol: TCP }
+          env:
+            - { name: HOME, value: /root }
+            - { name: OLLAMA_HOST, value: "0.0.0.0:11434" }
+            - { name: OLLAMA_MODELS, value: /root/.ollama/models }
+            - { name: OLLAMA_MAX_LOADED_MODELS, value: {{ $o.maxLoadedModels | quote }} }
+            - { name: OLLAMA_NUM_PARALLEL, value: {{ $o.numParallel | quote }} }
+            - { name: OLLAMA_KEEP_ALIVE, value: {{ $o.keepAlive | quote }} }
+          readinessProbe:
+            exec: { command: [/bin/ollama, show, {{ $o.model | quote }}] }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /api/tags, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml $o.resources | nindent 12 }}
+          volumeMounts:
+            # emptyDir on /root makes the parent path traversable under runAsNonRoot (image /root is 0700 root:root)
+            # while the 3Gi PVC persists keys and models at /root/.ollama.
+            - { name: home, mountPath: /root }
+            - { name: models, mountPath: /root/.ollama }
+      volumes:
+        - name: home
+          emptyDir: { sizeLimit: 16Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: models
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $o.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $o.storage.size }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels: {{- include "shp-data.selector" $full | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "shp-data.clientsFrom" (dict "clients" $o.clients "port" 11434) | nindent 4 }}
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- if $o.modelPullEgress }}
+    # HTTPS to registry.ollama.ai / Cloudflare R2 for initial bge-m3 pull (RFC1918 and IMDS excluded).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { port: 443, protocol: TCP }
+    {{- end }}
+{{- end }}
