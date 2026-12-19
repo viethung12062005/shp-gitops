@@ -2,7 +2,7 @@
 nameOverride: web
 image:
   repository: ghcr.io/viethung12062005/shp-web
-  digest: "sha256:ba7fac323224d14a63e346d06d26a2db8223826759be2404c309de86dc2cc929"
+  digest: "sha256:cecae250f94672d90883c300235c1f40fc71cd771bd98e3f9c0ae40705bfa0fe"
 env:
   OTEL_SERVICE_NAME: web
 probes:
@@ -10,7 +10,7 @@ probes:
   livePath: /healthz
 httpRoute:
   enabled: true
-  parentRefs: [ { name: shp-gateway } ]
+  parentRefs: [{name: shp-gateway}]
   pathPrefix: /
 configFiles:
   - path: /usr/share/nginx/html/config.json
@@ -30,15 +30,15 @@ configFiles:
       add_header Cross-Origin-Resource-Policy same-origin always;
       add_header Cross-Origin-Embedder-Policy require-corp always;
 resources:
-  requests: { cpu: 10m, memory: 32Mi }
-  limits: { memory: 64Mi }
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 64Mi}
 networkPolicy:
   ingressFrom:
-    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
   # Static files only: DNS and nothing else.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
