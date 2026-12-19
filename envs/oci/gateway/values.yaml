@@ -7,12 +7,13 @@ env:
   OTEL_SERVICE_NAME: gateway
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
-  SHP_SCHEDULING_URL: http://scheduling
-  SHP_CLINICAL_URL: http://clinical
-  SHP_DOCUMENT_URL: http://document
-  SHP_NOTIFICATION_URL: http://notification
-  SHP_AUDIT_URL: http://audit
-  SHP_AI_URL: http://ai
+  SHP_UPSTREAM_SCHEDULING: http://scheduling
+  SHP_UPSTREAM_CLINICAL: http://clinical
+  SHP_UPSTREAM_DOCUMENT: http://document
+  SHP_UPSTREAM_NOTIFICATION: http://notification
+  SHP_UPSTREAM_AUDIT: http://audit
+  SHP_UPSTREAM_AI: http://ai
+  SHP_UPSTREAM_ML: http://ml
 httpRoute:
   enabled: true
   parentRefs: [ { name: shp-gateway } ]
