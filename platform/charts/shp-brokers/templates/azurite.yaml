@@ -58,7 +58,7 @@ spec:
           ports:
             - { name: azurite, containerPort: 10000 }
           command: [azurite-blob]
-          args: ["--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data"]
+          args: ["--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data", "--skipApiVersionCheck"]
           env:
             - name: AZURITE_ACCOUNT
               valueFrom: { secretKeyRef: { name: azurite, key: account } }
