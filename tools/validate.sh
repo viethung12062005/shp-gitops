@@ -76,58 +76,59 @@ done
 # OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
 # any partial config must fail (step 3h).
 SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
+SECRETS_DEFAULTS=(secrets platform/charts/shp-secrets)
 SECRETS_DUMMY=(oci.vaultOcid=ocid1.vault.oc1.ap-singapore-1.dummy oci.compartmentOcid=ocid1.compartment.oc1..dummy oci.region=ap-singapore-1)
-helm template "${SECRETS_OCI[@]}" > "$OUT/secrets-oci-empty.yaml" \
+helm template "${SECRETS_DEFAULTS[@]}" > "$OUT/secrets-oci-empty.yaml" \
   || { echo "  render failed: secrets oci (all three fields empty)"; fail=1; }
-helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[0]}" --set "${SECRETS_DUMMY[1]}" --set "${SECRETS_DUMMY[2]}" > "$OUT/secrets-oci.yaml" \
+helm template "${SECRETS_OCI[@]}" > "$OUT/secrets-oci.yaml" \
   || { echo "  render failed: secrets oci (full config)"; fail=1; }
 for missing in 0 1 2; do   # two set, one empty
   sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${SECRETS_DUMMY[$i]}"); done
-  if helm template "${SECRETS_OCI[@]}" "${sets[@]}" > /dev/null 2>&1; then echo "  secrets oci renders with ${SECRETS_DUMMY[$missing]%%=*} empty"; fail=1; fi
+  if helm template "${SECRETS_DEFAULTS[@]}" "${sets[@]}" > /dev/null 2>&1; then echo "  secrets oci renders with ${SECRETS_DUMMY[$missing]%%=*} empty"; fail=1; fi
 done
 for only in 0 1 2; do   # one set, two empty
-  if helm template "${SECRETS_OCI[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
+  if helm template "${SECRETS_DEFAULTS[@]}" --set "${SECRETS_DUMMY[$only]}" > /dev/null 2>&1; then echo "  secrets oci renders with only ${SECRETS_DUMMY[$only]%%=*} set"; fail=1; fi
 done
 # Off-VM backups on OCI (GOP-18): empty S3 config renders nothing (day-1 Argo CD sync); partial S3/image config must fail;
 # full config with all 5 jobs enabled renders every resource for kubeconform and step 3j.
 BACKUPS_OCI=(backups platform/charts/shp-backups -f envs/oci/backups.yaml)
+BACKUPS_DEFAULTS=(backups platform/charts/shp-backups)
 BACKUPS_S3=(backup.s3Endpoint=https://ns.compat.objectstorage.ap-singapore-1.oraclecloud.com backup.bucket=shp-backups backup.region=ap-singapore-1)
 BACKUPS_IMG=(image.repository=ghcr.io/viethung12062005/shp-backup "image.digest=sha256:$(printf '0%.0s' {1..64})")
-helm template "${BACKUPS_OCI[@]}" > "$OUT/backups-oci-empty.yaml" \
+helm template "${BACKUPS_DEFAULTS[@]}" > "$OUT/backups-oci-empty.yaml" \
   || { echo "  render failed: backups oci (empty config)"; fail=1; }
-helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" \
-  --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" --set jobs.rabbitmq.enabled=true --set jobs.keycloak-realm.enabled=true \
+helm template "${BACKUPS_OCI[@]}" --set jobs.rabbitmq.enabled=true --set jobs.keycloak-realm.enabled=true \
   > "$OUT/backups-oci.yaml" || { echo "  render failed: backups oci (full config)"; fail=1; }
 for missing in 0 1 2; do   # two S3 fields set, one empty
   sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${BACKUPS_S3[$i]}"); done
-  if helm template "${BACKUPS_OCI[@]}" "${sets[@]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
+  if helm template "${BACKUPS_DEFAULTS[@]}" "${sets[@]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
     echo "  backups oci renders with ${BACKUPS_S3[$missing]%%=*} empty"; fail=1
   fi
 done
 for only in 0 1 2; do   # one S3 field set, two empty
-  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[$only]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
+  if helm template "${BACKUPS_DEFAULTS[@]}" --set "${BACKUPS_S3[$only]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
     echo "  backups oci renders with only ${BACKUPS_S3[$only]%%=*} set"; fail=1
   fi
 done
 for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
   other=$((1 - missing))
   empty_key="${BACKUPS_IMG[$missing]%%=*}"
-  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" --set "$empty_key=" --set "${BACKUPS_IMG[$other]}" > /dev/null 2>&1; then
+  if helm template "${BACKUPS_DEFAULTS[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" --set "$empty_key=" --set "${BACKUPS_IMG[$other]}" > /dev/null 2>&1; then
     echo "  backups oci renders with $empty_key empty"; fail=1
   fi
 done
 # GOP-19: render empty and configured audit-copy charts and reject partial configuration.
 AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy -f envs/oci/audit-copy.yaml)
+AUDIT_COPY_DEFAULTS=(audit-copy platform/charts/shp-audit-copy)
 AUDIT_FIELDS=(s3.endpoint=https://s3.example.org s3.bucket=audit s3.region=example-1 image.repository=example.org/audit-copy image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
-helm template "${AUDIT_COPY[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
-audit_sets=(); for field in "${AUDIT_FIELDS[@]}"; do audit_sets+=(--set "$field"); done
-helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" > "$OUT/audit-copy-oci.yaml" || { echo "  audit-copy full render failed"; fail=1; }
+helm template "${AUDIT_COPY_DEFAULTS[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
+helm template "${AUDIT_COPY[@]}" > "$OUT/audit-copy-oci.yaml" || { echo "  audit-copy full render failed"; fail=1; }
 for missing in 0 1 2 3 4; do
   sets=(--set "${AUDIT_FIELDS[$missing]%%=*}=")
   for i in 0 1 2 3 4; do [ "$i" = "$missing" ] || sets+=(--set "${AUDIT_FIELDS[$i]}"); done
-  if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with ${AUDIT_FIELDS[$missing]%%=*} empty"; fail=1; fi
+  if helm template "${AUDIT_COPY_DEFAULTS[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with ${AUDIT_FIELDS[$missing]%%=*} empty"; fail=1; fi
 done
-if helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
+if helm template "${AUDIT_COPY[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
 CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
 helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }

@@ -15,7 +15,7 @@ httpRoute:
 configFiles:
   - path: /usr/share/nginx/html/config.json
     content: |
-      {"authMode": "oidc", "authority": "", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
+      {"authMode": "oidc", "authority": "https://161-118-219-146.sslip.io/idp/realms/shp", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
   # GOP-21: replaces the image's header file (web/nginx-security-headers.conf in the application repository; keep both
   # in step). blob: in img-src and frame-src allows inline document/extraction previews under COEP: require-corp.
   - path: /etc/nginx/shp-security-headers.conf
