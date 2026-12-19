@@ -13,6 +13,7 @@ tolerations:
     value: ai
     effect: NoSchedule
 env:
+  SHP_ENV: uat
   OTEL_SERVICE_NAME: ai
 resources:
   requests: { cpu: 200m, memory: 512Mi }

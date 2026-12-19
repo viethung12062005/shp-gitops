@@ -55,7 +55,10 @@ externalSecrets:
     data: { s3-access-key: s3-access-key, s3-secret-key: s3-secret-key }
   - name: shp-llm-credentials
     namespace: shp-apps
-    data: { llm-api-key: llm-api-key }
+    data: { deepseek-api-key: deepseek-api-key, gemini-api-key: gemini-api-key }
+  - name: shp-opensearch
+    namespace: shp-apps
+    data: { opensearch-username: opensearch-username, opensearch-password: opensearch-password }
   - name: shp-backup-keys                 # public age key only: the private key stays offline with the owner
     namespace: shp-apps
     data: { backup-age-public-key: backup-age-public-key }
@@ -77,6 +80,12 @@ externalSecrets:
   - name: shp-notification-db
     namespace: shp-apps
     data: { mongodb-uri: notification-mongodb-uri }               # full MongoDB connection URI read as SPRING_MONGODB_URI
+  - name: shp-ai-db
+    namespace: shp-apps
+    data: { mongodb-uri: ai-mongodb-uri }                         # full MongoDB connection URI read as MONGODB_URI by ai
+  - name: shp-ai-broker
+    namespace: shp-apps
+    data: { rabbitmq-url: ai-rabbitmq-url }                       # full AMQP connection URI read as RABBITMQ_URL by ai
   - name: shp-redis
     namespace: shp-apps
     data: { redis-password: redis-password }
