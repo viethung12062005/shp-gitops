@@ -2,7 +2,7 @@
 nameOverride: ai
 image:
   repository: ghcr.io/viethung12062005/shp-ai
-  digest: "sha256:c121ec0b021c400b63da6625e3f9085dce56e20104025ff184ff13531fb84f4f"
+  digest: "sha256:0869242b7fc34fb54841b84e51797e21f0536d117d99013743a31ca7b903f9e7"
 env:
   SHP_ENV: prod
   OTEL_SERVICE_NAME: ai
@@ -28,26 +28,26 @@ extraVolumes:
     configMap:
       name: shp-internal-ca-bundle
       items:
-        - { key: ca.crt, path: ca.crt }
+        - {key: ca.crt, path: ca.crt}
 extraVolumeMounts:
   - name: shp-internal-ca
     mountPath: /etc/shp-ca
     readOnly: true
 resources:
-  requests: { cpu: 100m, memory: 512Mi }
-  limits: { memory: 768Mi }
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: MONGODB_URI, secretName: shp-ai-db, key: mongodb-uri }
-  - { name: RABBITMQ_URL, secretName: shp-ai-broker, key: rabbitmq-url }
-  - { name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ai }
-  - { name: EXCHANGE_CLIENT_SECRET, secretName: shp-oidc-clients, key: shp-api }
-  - { name: S3_ACCESS_KEY_ID, secretName: shp-object-storage, key: s3-access-key }
-  - { name: S3_SECRET_ACCESS_KEY, secretName: shp-object-storage, key: s3-secret-key }
-  - { name: DEEPSEEK_API_KEY, secretName: shp-llm-credentials, key: deepseek-api-key }
-  - { name: GEMINI_API_KEY, secretName: shp-llm-credentials, key: gemini-api-key }
-  - { name: OPENSEARCH_USERNAME, secretName: shp-opensearch, key: opensearch-username }
-  - { name: OPENSEARCH_PASSWORD, secretName: shp-opensearch, key: opensearch-password }
+  - {name: MONGODB_URI, secretName: shp-ai-db, key: mongodb-uri}
+  - {name: RABBITMQ_URL, secretName: shp-ai-broker, key: rabbitmq-url}
+  - {name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ai}
+  - {name: EXCHANGE_CLIENT_SECRET, secretName: shp-oidc-clients, key: shp-api}
+  - {name: S3_ACCESS_KEY_ID, secretName: shp-object-storage, key: s3-access-key}
+  - {name: S3_SECRET_ACCESS_KEY, secretName: shp-object-storage, key: s3-secret-key}
+  - {name: DEEPSEEK_API_KEY, secretName: shp-llm-credentials, key: deepseek-api-key}
+  - {name: GEMINI_API_KEY, secretName: shp-llm-credentials, key: gemini-api-key}
+  - {name: OPENSEARCH_USERNAME, secretName: shp-opensearch, key: opensearch-username}
+  - {name: OPENSEARCH_PASSWORD, secretName: shp-opensearch, key: opensearch-password}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -55,55 +55,55 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # Redis
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports:
-        - { port: 6379, protocol: TCP }
+        - {port: 6379, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
     # OpenSearch (HTTPS with security plugin)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: opensearch } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: opensearch}}
       ports:
-        - { port: 9200, protocol: TCP }
+        - {port: 9200, protocol: TCP}
     # Ollama (bge-m3 embeddings only)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: ollama } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: ollama}}
       ports:
-        - { port: 11434, protocol: TCP }
+        - {port: 11434, protocol: TCP}
     # HTTPS to the Internet (OCI Object Storage / LLM provider): never private ranges nor the metadata address.
     - to:
-        - ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] }
+        - ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}
       ports:
-        - { port: 443, protocol: TCP }
+        - {port: 443, protocol: TCP}
