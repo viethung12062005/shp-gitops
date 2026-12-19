@@ -1,7 +1,7 @@
 s3:
-  endpoint: ""  # FILL IN: OCI S3 compatibility endpoint
-  bucket: ""    # FILL IN: immutable bucket name
-  region: ""    # FILL IN: S3 signing region
+  endpoint: "https://axer6cuadi59.compat.objectstorage.ap-singapore-1.oraclecloud.com"
+  bucket: "shp-audit"
+  region: "ap-singapore-1"
 image:
   repository: ghcr.io/viethung12062005/shp-audit-copy
-  digest: ""      # FILL IN: pipeline-provided image digest
+  digest: "sha256:5df465d37be646f48e3fed83d9a94aed70436129f974664f8a53cf12a326cb3a"

@@ -2,13 +2,13 @@
 nameOverride: document
 image:
   repository: ghcr.io/viethung12062005/shp-document
-  digest: ""
+  digest: "sha256:7a8dd647af65f379f212c31ba6b5e902fe691038daff5543ae6d0932734523c3"
 env:
   OTEL_SERVICE_NAME: document
   SHP_BLOB_PROVIDER: s3
   SHP_BLOB_SAME_ORIGIN_PROXY: "true"
-  SHP_BLOB_S3_ENDPOINT: ""          # FILL IN: https://<oci-namespace>.compat.objectstorage.<region>.oraclecloud.com
-  SHP_BLOB_S3_REGION: ""            # FILL IN: for example ap-singapore-1
+  SHP_BLOB_S3_ENDPOINT: "https://axer6cuadi59.compat.objectstorage.ap-singapore-1.oraclecloud.com"
+  SHP_BLOB_S3_REGION: "ap-singapore-1"
   SHP_BLOB_S3_PATH_STYLE: "true"
   SHP_BLOB_DOCUMENTS_CONTAINER: shp-documents   # private bucket
   SHP_BLOB_QUARANTINE_CONTAINER: shp-quarantine # private bucket

@@ -2,8 +2,8 @@
 # (not secrets). Without a hostname the Gateway has only the HTTP listener and no certificate is requested.
 acrLoginServer: ghcr.io/viethung12062005   # the only registry path allowed for service images (ADR-0026)
 gateway:
-  hostname: ""              # FILL IN: public DNS name of the VM
-  acmeEmail: ""             # FILL IN: address for Let's Encrypt notices
+  hostname: "161-118-219-146.sslip.io"
+  acmeEmail: "viethung12062005@gmail.com"
   acmeServer: https://acme-v02.api.letsencrypt.org/directory
   acmeSolver: true          # admit the cert-manager HTTP-01 solver pod in shp-apps
   xffNumTrustedHops: 0      # nothing in front of the k3d load balancer

@@ -2,7 +2,7 @@
 nameOverride: web
 image:
   repository: ghcr.io/viethung12062005/shp-web
-  digest: ""
+  digest: "sha256:ba7fac323224d14a63e346d06d26a2db8223826759be2404c309de86dc2cc929"
 env:
   OTEL_SERVICE_NAME: web
 probes:
@@ -15,7 +15,7 @@ httpRoute:
 configFiles:
   - path: /usr/share/nginx/html/config.json
     content: |
-      {"authMode": "oidc", "authority": "", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
+      {"authMode": "oidc", "authority": "https://161-118-219-146.sslip.io/idp/realms/shp", "clientId": "shp-web", "scope": "openid profile email", "apiBase": ""}
   # GOP-21: replaces the image's header file (web/nginx-security-headers.conf in the application repository; keep both
   # in step). blob: in img-src and frame-src allows inline document/extraction previews under COEP: require-corp.
   - path: /etc/nginx/shp-security-headers.conf

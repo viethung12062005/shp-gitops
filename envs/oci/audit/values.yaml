@@ -2,7 +2,7 @@
 nameOverride: audit
 image:
   repository: ghcr.io/viethung12062005/shp-audit
-  digest: ""
+  digest: "sha256:13bafe002634acbd59cc36dd8ace2fac85983ec0ec5cb129fdede2a3142b8741"
 env:
   OTEL_SERVICE_NAME: audit
   SHP_AUDIT_BLOB_CREATE_CONTAINER: "true"
