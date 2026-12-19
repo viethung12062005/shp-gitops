@@ -6,6 +6,7 @@ image:
 env:
   OTEL_SERVICE_NAME: clinical
   OIDC_AUDIENCE: svc-clinical
+  SHP_CLINICAL_INTERNAL_IDENTITY_ALLOWED_CLIENTS: "svc-scheduling,svc-document,svc-notification,svc-ai,svc-audit"
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
