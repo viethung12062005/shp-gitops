@@ -58,7 +58,9 @@ spec:
           ports:
             - { name: azurite, containerPort: 10000 }
           command: [azurite-blob]
-          args: ["--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data", "--skipApiVersionCheck"]
+          # --disableProductStyleUrl: clients use the dotted service DNS name (azurite.data.svc.cluster.local);
+          # without it Azurite parses "azurite" as the storage account instead of the path segment.
+          args: ["--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data", "--disableProductStyleUrl", "--skipApiVersionCheck", "--loose"]
           env:
             - name: AZURITE_ACCOUNT
               valueFrom: { secretKeyRef: { name: azurite, key: account } }
