@@ -14,7 +14,7 @@ spec:
   {{- end }}
   duration: {{ $.Values.leaf.duration }}
   renewBefore: {{ $.Values.leaf.renewBefore }}
-  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  privateKey: { algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always }
   usages:
     - digital signature
     - server auth
