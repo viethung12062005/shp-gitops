@@ -62,7 +62,7 @@ spec:
                 command:
                   - sh
                   - -c
-                  - rabbitmqctl await_startup && rabbitmqctl import_definitions /etc/rabbitmq/definitions.json
+                  - rabbitmqctl await_startup --timeout 120 && rabbitmqctl import_definitions /etc/rabbitmq/definitions.json
           ports:
             - { name: rabbitmq, containerPort: 5672 }
             - { name: metrics, containerPort: 15692 }
