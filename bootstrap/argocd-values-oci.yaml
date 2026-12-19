@@ -35,7 +35,10 @@ server:
   resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 128Mi } }
 controller:
   replicas: 1
-  resources: { requests: { cpu: 60m, memory: 512Mi }, limits: { memory: 1024Mi } }
+  env:
+    - name: GOMEMLIMIT
+      value: 1700MiB
+  resources: { requests: { cpu: 60m, memory: 512Mi }, limits: { memory: 2Gi } }
 repoServer:
   replicas: 1
   resources: { requests: { cpu: 40m, memory: 256Mi }, limits: { memory: 512Mi } }
