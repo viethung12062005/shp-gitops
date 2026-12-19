@@ -7,6 +7,21 @@ image:
 env:
   OTEL_SERVICE_NAME: ml
   OIDC_AUDIENCE: svc-ml
+  REGISTRY_DIR: /var/lib/shp-ml/registry
+extraVolumes:
+  - name: ml-registry
+    configMap:
+      name: shp-ml-registry
+      optional: true
+      items:
+        - { key: aliases.json, path: aliases.json }
+        - { key: model.txt, path: models/1/model.txt }
+        - { key: meta.json, path: models/1/meta.json }
+        - { key: card.md, path: models/1/card.md }
+extraVolumeMounts:
+  - name: ml-registry
+    mountPath: /var/lib/shp-ml/registry
+    readOnly: true
 resources:
   requests: { cpu: 50m, memory: 512Mi }
   limits: { memory: 768Mi }
