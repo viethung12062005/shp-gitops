@@ -3,7 +3,7 @@
 nameOverride: ml
 image:
   repository: ghcr.io/viethung12062005/shp-ml
-  digest: "sha256:22e1a70451d250fbdc01b132141772cb37218620999f7a6e0566b042f5ff1c01"
+  digest: "sha256:70c1c5cfa09a7e39607bcb5afc06e4e6cbea437794c32e43811f4d766cfffa31"
 env:
   OTEL_SERVICE_NAME: ml
   OIDC_AUDIENCE: svc-ml
@@ -14,22 +14,22 @@ extraVolumes:
       name: shp-ml-registry
       optional: true
       items:
-        - { key: aliases.json, path: aliases.json }
-        - { key: model.txt, path: models/1/model.txt }
-        - { key: meta.json, path: models/1/meta.json }
-        - { key: card.md, path: models/1/card.md }
+        - {key: aliases.json, path: aliases.json}
+        - {key: model.txt, path: models/1/model.txt}
+        - {key: meta.json, path: models/1/meta.json}
+        - {key: card.md, path: models/1/card.md}
 extraVolumeMounts:
   - name: ml-registry
     mountPath: /var/lib/shp-ml/registry
     readOnly: true
 resources:
-  requests: { cpu: 50m, memory: 512Mi }
-  limits: { memory: 768Mi }
+  requests: {cpu: 50m, memory: 512Mi}
+  limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: MONGODB_URI, secretName: shp-ml-db, key: mongodb-uri }
-  - { name: RABBITMQ_URL, secretName: shp-ml-broker, key: rabbitmq-url }
-  - { name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ml }
+  - {name: MONGODB_URI, secretName: shp-ml-db, key: mongodb-uri}
+  - {name: RABBITMQ_URL, secretName: shp-ml-broker, key: rabbitmq-url}
+  - {name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ml}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -37,32 +37,32 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
