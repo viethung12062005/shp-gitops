@@ -32,13 +32,13 @@ smtp:                       # OCI Email Delivery
   from: ""                  # approved sender address
   user: ""                  # SMTP credential user name (the password is keycloak-smtp-password in Vault)
 
+realm:
+  importFile: files/realm-shp-oci.json
+
 kubernetesClientAuth:
-  issuer: https://kubernetes.default.svc.cluster.local
+  enabled: false
   egress: false             # no public fetch
-  automountToken: true
-  apiServer:                # k3d node address range; API on 6443 behind the 443 Service
-    cidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
-    ports: [443, 6443]
+  automountToken: false
 
 resources:                  # oci-k3d-runtime.md section 5
   requests: { cpu: 150m, memory: 768Mi }

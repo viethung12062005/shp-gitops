@@ -57,3 +57,45 @@ mongodb:
   clients:
     - namespace: shp-apps
       podSelector: {}           # TODO: narrow to the services that use MongoDB
+
+opensearch:
+  enabled: false
+  image:
+    repository: docker.io/opensearchproject/opensearch
+    tag: "2.17.1"
+    digest: ""                  # FILL IN: sha256 digest of the multi-arch (arm64) image
+  tlsSecretName: opensearch-tls
+  credentialsSecretName: shp-opensearch
+  usernameSecret: opensearch-username         # name in OCI Vault (shared with shp-apps/shp-opensearch)
+  passwordSecret: opensearch-password         # name in OCI Vault (shared with shp-apps/shp-opensearch)
+  javaOpts: "-Xms768m -Xmx768m"
+  storage:
+    size: 3Gi
+    className: ""
+  resources:
+    requests: { cpu: 150m, memory: 1Gi }
+    limits: { memory: 1536Mi }
+  clients:
+    - namespace: shp-apps
+      podSelector: { app.kubernetes.io/name: ai }
+
+ollama:
+  enabled: false
+  image:
+    repository: docker.io/ollama/ollama
+    tag: "0.5.4"
+    digest: ""                  # FILL IN: sha256 digest of the multi-arch (arm64) image
+  model: bge-m3
+  maxLoadedModels: "1"
+  numParallel: "2"
+  keepAlive: "30m"
+  modelPullEgress: true         # allow HTTPS 443 (except RFC1918/IMDS) to pull bge-m3 on first start
+  storage:
+    size: 3Gi
+    className: ""
+  resources:
+    requests: { cpu: 150m, memory: 768Mi }
+    limits: { memory: 2Gi }
+  clients:
+    - namespace: shp-apps
+      podSelector: { app.kubernetes.io/name: ai }

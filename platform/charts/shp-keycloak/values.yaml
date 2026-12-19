@@ -49,6 +49,20 @@ externalSecret:
   dbPasswordSecret: keycloak-db-password                     # names in OCI Vault
   adminPasswordSecret: keycloak-admin-password
   smtpPasswordSecret: keycloak-smtp-password                 # used when smtp.enabled
+  otpClientSecret: keycloak-client-secret-svc-keycloak       # used when otp.enabled
+  auditRabbitUriSecret: keycloak-audit-rabbitmq-url          # used when audit.enabled
+  oidcClientsSecretName: keycloak-oidc-clients               # used when kubernetesClientAuth.enabled=false (OCI client-secret realm)
+  oidcClients:
+    shp-api: keycloak-client-secret-shp-api
+    svc-gateway: keycloak-client-secret-svc-gateway
+    svc-scheduling: keycloak-client-secret-svc-scheduling
+    svc-clinical: keycloak-client-secret-svc-clinical
+    svc-document: keycloak-client-secret-svc-document
+    svc-notification: keycloak-client-secret-svc-notification
+    svc-audit: keycloak-client-secret-svc-audit
+    svc-ai: keycloak-client-secret-svc-ai
+    svc-ml: keycloak-client-secret-svc-ml
+    svc-keycloak: keycloak-client-secret-svc-keycloak
 
 # Mail relay of the realm (the SHP_SMTP_* placeholders). The password is key smtp-password of the Secret above.
 # Keycloak refuses to import the realm when `from` is not a valid address.
@@ -61,6 +75,7 @@ smtp:
 
 # Kubernetes service-account client authentication (IAM-02): Keycloak fetches the cluster's OIDC discovery/JWKS over HTTPS.
 kubernetesClientAuth:
+  enabled: true                  # true on AKS (federated-jwt); false on OCI (client-secret via realm-shp-oci.json)
   # Issuer URL of the cluster's service-account tokens (the `iss` claim): for AKS the `oidc_issuer_url` of the cluster
   # (shp-infra, IAC-02/IAC-16 input). Keycloak fetches <issuer>/.well-known/openid-configuration and the keys from it.
   issuer: ""

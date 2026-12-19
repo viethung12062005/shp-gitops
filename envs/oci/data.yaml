@@ -1,7 +1,7 @@
 # Values of the in-cluster databases (platform/charts/shp-data) on the OCI k3d VM (GOP-11, ADR-0022, ADR-0025). The image
 # digests are pinned (linux/arm64); the chart refuses to render while one is empty. None is a secret.
 # OCI Vault must hold these secrets before the first sync (names only here): keycloak-db-password (shared with Keycloak),
-# scheduling-db-password, mongodb-root-password, mongodb-keyfile.
+# scheduling-db-password, mongodb-root-password, mongodb-keyfile, opensearch-username, opensearch-password.
 # Backup pods (platform/charts/shp-backups, GOP-18) may open each database. A list replaces the chart default, so the
 # application clients are repeated here.
 postgresql:
@@ -25,3 +25,17 @@ mongodb:
     - namespace: shp-apps
       podSelector: {}                           # TODO: narrow to the services that use MongoDB (see shp-data values)
     - { namespace: data, podSelector: { app.kubernetes.io/component: backup } }
+opensearch:
+  enabled: true
+  image:
+    digest: "sha256:7d961ff222c267093b7b95fc2e397d31a06a42b6f3c42ee67fc5788417a274bf"  # docker.io/opensearchproject/opensearch:2.17.1 (linux/arm64)
+  clients:
+    - namespace: shp-apps
+      podSelector: { app.kubernetes.io/name: ai }
+ollama:
+  enabled: true
+  image:
+    digest: "sha256:7a8dad8885de03cfcfce8fd15fe7c45128098152b4e811d4f32cee64e6208efa"  # docker.io/ollama/ollama:0.5.4 (linux/arm64)
+  clients:
+    - namespace: shp-apps
+      podSelector: { app.kubernetes.io/name: ai }

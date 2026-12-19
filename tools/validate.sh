@@ -70,7 +70,9 @@ if helm template "${KC_OCI[@]}" --set image.digest="" > /dev/null 2>&1; then ech
 DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
 helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
-if helm template "${DATA_OCI[@]}" --set postgresql.image.digest="" --set mongodb.image.digest="" > /dev/null 2>&1; then echo "  data oci renders without an image digest"; fail=1; fi
+for digest_key in postgresql.image.digest mongodb.image.digest opensearch.image.digest ollama.image.digest; do
+  if helm template "${DATA_OCI[@]}" --set "$digest_key=" > /dev/null 2>&1; then echo "  data oci renders without $digest_key"; fail=1; fi
+done
 # OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
 # any partial config must fail (step 3h).
 SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
@@ -109,8 +111,9 @@ for only in 0 1 2; do   # one S3 field set, two empty
 done
 for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
   other=$((1 - missing))
-  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" --set "${BACKUPS_IMG[$other]}" > /dev/null 2>&1; then
-    echo "  backups oci renders with ${BACKUPS_IMG[$missing]%%=*} empty"; fail=1
+  empty_key="${BACKUPS_IMG[$missing]%%=*}"
+  if helm template "${BACKUPS_OCI[@]}" --set "${BACKUPS_S3[0]}" --set "${BACKUPS_S3[1]}" --set "${BACKUPS_S3[2]}" --set "$empty_key=" --set "${BACKUPS_IMG[$other]}" > /dev/null 2>&1; then
+    echo "  backups oci renders with $empty_key empty"; fail=1
   fi
 done
 # GOP-19: render empty and configured audit-copy charts and reject partial configuration.
@@ -120,8 +123,9 @@ helm template "${AUDIT_COPY[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo " 
 audit_sets=(); for field in "${AUDIT_FIELDS[@]}"; do audit_sets+=(--set "$field"); done
 helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" > "$OUT/audit-copy-oci.yaml" || { echo "  audit-copy full render failed"; fail=1; }
 for missing in 0 1 2 3 4; do
-  sets=(); for i in 0 1 2 3 4; do [ "$i" = "$missing" ] || sets+=(--set "${AUDIT_FIELDS[$i]}"); done
-  if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with a missing field"; fail=1; fi
+  sets=(--set "${AUDIT_FIELDS[$missing]%%=*}=")
+  for i in 0 1 2 3 4; do [ "$i" = "$missing" ] || sets+=(--set "${AUDIT_FIELDS[$i]}"); done
+  if helm template "${AUDIT_COPY[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with ${AUDIT_FIELDS[$missing]%%=*} empty"; fail=1; fi
 done
 if helm template "${AUDIT_COPY[@]}" "${audit_sets[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
@@ -178,9 +182,12 @@ expected_peers = [
 if peers != expected_peers or len(policy['spec']['ingress']) != 1 or policy['spec']['ingress'][0].get('ports') != [{'protocol': 'TCP', 'port': 10000}]: errors.append('azurite ingress is not restricted to audit and audit-immutable-copy on TCP 10000')
 config = next(x for x in resources if x['kind'] == 'ConfigMap' and x['metadata']['name'] == 'rabbitmq-config')
 definitions = json.loads(config['data']['definitions.json'])
-if 'shp-events' not in {x['name'] for x in definitions['exchanges']}: errors.append('missing topic exchange')
+exchanges = {x['name'] for x in definitions['exchanges']}
+for ex in ('shp-events', 'DLX', 'shp-events.dlx'):
+    if ex not in exchanges: errors.append(f'missing exchange {ex}')
 queues = {x['name'] for x in definitions['queues']}
 if any('shp-events.' + s + '.dlq' not in queues for s in ('clinical', 'scheduling', 'notification', 'document', 'audit', 'ai')): errors.append('missing DLQ')
+if any('shp-events.' + s in queues for s in ('clinical', 'scheduling', 'notification', 'document', 'audit', 'ai')): errors.append('definitions.json pre-declares Spring Cloud Stream consumer queues (causes 406 PRECONDITION_FAILED)')
 if any(k in definitions for k in ('users', 'permissions', 'user_permissions')): errors.append('definitions.json must not declare users or permissions')
 if 'load_definitions' in config['data']['rabbitmq.conf'] or 'definitions.import_backend' in config['data']['rabbitmq.conf']: errors.append('rabbitmq.conf must not load definitions at boot')
 if any(x['kind'] == 'Secret' for x in resources): errors.append('rendered plaintext Secret')
@@ -254,6 +261,13 @@ else:
         if kind == "Secret" and "admin-password" in (d.get("data") or {}): bad.append("a Grafana admin password is rendered")
     prom = next(d for d in rendered["kube-prometheus-stack"] if d["kind"] == "Prometheus")["spec"]
     if (prom["retention"], prom["retentionSize"]) != ("3d", "2GB"): bad.append("Prometheus retention is not 3d / 2GB")
+    oci_prom_values = yaml.safe_load(open("envs/oci/addons/kube-prometheus-stack.yaml"))
+    am_global = oci_prom_values.get("alertmanager", {}).get("config", {}).get("global", {})
+    if am_global.get("smtp_smarthost") != "smtp.data.svc.cluster.local:587" or am_global.get("smtp_require_tls") is not False:
+        bad.append("OCI Alertmanager SMTP must use smtp.data.svc.cluster.local:587 with smtp_require_tls=false")
+    rmq_jobs = [j for j in oci_prom_values.get("prometheus", {}).get("prometheusSpec", {}).get("additionalScrapeConfigs", []) if j.get("job_name") == "rabbitmq"]
+    if len(rmq_jobs) != 1 or rmq_jobs[0].get("kubernetes_sd_configs", [{}])[0].get("namespaces", {}).get("names") != ["data"]:
+        bad.append("OCI Prometheus rabbitmq scrape job must target namespace data")
     loki = next(yaml.safe_load(d["data"]["config.yaml"]) for d in rendered["loki"] if d["kind"] == "ConfigMap" and "config.yaml" in d.get("data", {}))
     if loki["limits_config"]["retention_period"] != "72h" or not loki["compactor"]["retention_enabled"]: bad.append("Loki does not delete after 72h")
     tempo = next(yaml.safe_load(d["data"]["tempo.yaml"]) for d in rendered["tempo"] if d["kind"] == "ConfigMap" and "tempo.yaml" in d.get("data", {}))
@@ -402,8 +416,9 @@ expected = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/
 if names != expected: bad.append(f"services of envs/oci {names} differ from envs/prod {expected}")
 for name in names:
     rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "-f", "envs/services-common.yaml",
-                          "-f", "envs/oci/services.yaml", "-f", f"envs/oci/{name}/values.yaml", "--set", f"fullnameOverride={name}",
-                          "--set", f"image.repository=ghcr.io/viethung12062005/{name}", "--set", "image.digest=sha256:" + "0" * 64)
+                          "-f", "envs/oci/services.yaml", "-f", f"envs/oci/{name}/values.yaml",
+                          "--set", f"nameOverride={name}", "--set", f"fullnameOverride={name}",
+                          "--set", "image.digest=sha256:" + "0" * 64)
 # Rendered by step 3a from clusters/oci/observability.yaml.
 for f in sorted(glob.glob(f"{out}/oci-*.yaml")):
     name = os.path.basename(f)[4:-5]
@@ -471,14 +486,21 @@ kubeconform -strict -summary "${SCHEMAS[@]}" "$OUT"/*.yaml clusters/*/*.yaml boo
 echo "== 3b. Keycloak realm copy (IAM-01): production content only, same as the application repo's source"
 python3 -I - <<'PY' || fail=1
 import json, re, sys
-path = "platform/charts/shp-keycloak/files/realm-shp.json"
-text = open(path, encoding="utf-8").read()
-realm = json.loads(text)
-problems = [t for t in ("localhost", "shp-test") if t in text]
-if any("serviceAccountClientId" not in u or "credentials" in u for u in realm.get("users", [])): problems.append("person users or credentials")
-# a user credential list is forbidden; the stock flow config key "credentials": "<name>" (IAM-10) is not one
-if re.search(r'"credentials"\s*:\s*\[', text): problems.append("credentials")
-if realm.get("realm") != "shp": problems.append("realm name")
+problems = []
+for path in ("platform/charts/shp-keycloak/files/realm-shp.json", "platform/charts/shp-keycloak/files/realm-shp-oci.json"):
+    text = open(path, encoding="utf-8").read()
+    realm = json.loads(text)
+    problems += [f"{path}: {t}" for t in ("localhost", "shp-test") if t in text]
+    if any("serviceAccountClientId" not in u or "credentials" in u for u in realm.get("users", [])):
+        problems.append(f"{path}: person users or credentials")
+    # a user credential list is forbidden; the stock flow config key "credentials": "<name>" (IAM-10) is not one
+    if re.search(r'"credentials"\s*:\s*\[', text): problems.append(f"{path}: credentials")
+    if realm.get("realm") != "shp": problems.append(f"{path}: realm name")
+    if path.endswith("realm-shp-oci.json"):
+        for c in realm.get("clients", []):
+            if c.get("clientId", "").startswith("svc-") or c.get("clientId") == "shp-api":
+                if c.get("clientAuthenticatorType") != "client-secret" or not str(c.get("secret", "")).startswith("${SHP_OIDC_SECRET_"):
+                    problems.append(f"{path}: {c.get('clientId')} does not use client-secret placeholder")
 print("  " + (", ".join(problems) if problems else "ok"))
 sys.exit(1 if problems else 0)
 PY
@@ -566,7 +588,7 @@ PY
 
 echo "== 3f. Keycloak on OCI (IAM-01)"
 python3 -I - "$OUT/keycloak-oci.yaml" <<'PY' || fail=1
-import sys, yaml
+import re, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 kinds = {d["kind"] for d in docs}
 def one(kind, name):
@@ -574,20 +596,31 @@ def one(kind, name):
 dep = one("Deployment", "keycloak")["spec"]
 c = dep["template"]["spec"]["containers"][0]
 env = {e["name"]: e for e in c["env"]}
-egress = one("NetworkPolicy", "keycloak")["spec"]["egress"]
+np = one("NetworkPolicy", "keycloak")["spec"]
+egress = np["egress"]
+ingress = np["ingress"]
 db = [r for r in egress if [p["port"] for p in r["ports"]] == [5432]]
-secret = one("ExternalSecret", "keycloak")["spec"] if "ExternalSecret" in kinds else {"data": []}
+ext_secrets = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "ExternalSecret"}
+secret = ext_secrets.get("keycloak", {"data": []})
+realm_text = one("ConfigMap", "keycloak-realm")["data"]["realm-shp.json"]
+oidc_placeholders = sorted(set(re.findall(r"\$\{(SHP_OIDC_SECRET_[A-Z0-9_]+)\}", realm_text)))
+self_egress_8080 = any(8080 in [p["port"] for p in r.get("ports", [])] and any("podSelector" in t and "namespaceSelector" not in t for t in r.get("to", [])) for r in egress)
+self_ingress_8080 = any(8080 in [p["port"] for p in r.get("ports", [])] and any("podSelector" in f and "namespaceSelector" not in f for f in r.get("from", [])) for r in ingress)
 checks = {
     "1 replica": dep["replicas"] == 1,
     "start --optimized": c["args"][:2] == ["start", "--optimized"],
     "image pinned by digest": "@sha256:" in c["image"],
     "requests 150m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "150m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
     "no SecretProviderClass": "SecretProviderClass" not in kinds,
+    "ExternalSecrets rendered": sorted(ext_secrets) == ["keycloak", "keycloak-audit-rabbit", "keycloak-oidc-clients", "keycloak-otp-client"],
     "Vault secret names": sorted(d["remoteRef"]["key"] for d in secret["data"]) == ["keycloak-admin-password", "keycloak-db-password", "keycloak-smtp-password"],
     "SHP_SMTP_* set": all("SHP_SMTP_" + n in env for n in ("HOST", "PORT", "FROM", "USER", "PASSWORD")),
     "SMTP password from the Secret": "valueFrom" in env.get("SHP_SMTP_PASSWORD", {}),
-    "in-cluster issuer": env["SHP_K8S_OIDC_ISSUER"]["value"] == "https://kubernetes.default.svc.cluster.local",
-    "ServiceAccount token mounted": dep["template"]["spec"]["automountServiceAccountToken"] is True,
+    "no SHP_K8S_OIDC_ISSUER on OCI": "SHP_K8S_OIDC_ISSUER" not in env,
+    "ServiceAccount token not mounted": dep["template"]["spec"]["automountServiceAccountToken"] is False,
+    "all realm SHP_OIDC_SECRET_* placeholders injected": len(oidc_placeholders) >= 9 and all(
+        env.get(p, {}).get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "keycloak-oidc-clients" for p in oidc_placeholders),
+    "self-token NetworkPolicy on :8080": self_egress_8080 and self_ingress_8080,
     "database egress selects pods in data": len(db) == 1 and "ipBlock" not in db[0]["to"][0] and "podSelector" in db[0]["to"][0]
         and db[0]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "data",
 }
@@ -596,7 +629,7 @@ print("  " + ("FAILED: " + ", ".join(bad) if bad else "ok"))
 sys.exit(1 if bad else 0)
 PY
 
-echo "== 3g. In-cluster PostgreSQL and MongoDB on OCI (GOP-11, ADR-0022)"
+echo "== 3g. In-cluster PostgreSQL, MongoDB, OpenSearch and Ollama on OCI (GOP-11, ADR-0022)"
 python3 -I - "$OUT/data-oci.yaml" "$OUT/keycloak-oci.yaml" <<'PY' || fail=1
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
@@ -605,7 +638,7 @@ def of(kind): return [d for d in docs if d["kind"] == kind]
 def one(kind, name): return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)
 bad = []
 sets = {d["metadata"]["name"]: d for d in of("StatefulSet")}
-if sorted(sets) != ["mongodb", "postgresql-keycloak", "postgresql-scheduling"]:
+if sorted(sets) != ["mongodb", "ollama", "opensearch", "postgresql-keycloak", "postgresql-scheduling"]:
     bad.append(f"StatefulSets are {sorted(sets)}")
 for name, s in sets.items():
     pod = s["spec"]["template"]["spec"]
@@ -622,12 +655,29 @@ for svc in of("Service"):
         bad.append(f"Service {svc['metadata']['name']} is not ClusterIP-only")
 if of("Secret"): bad.append("a Secret is rendered (values must come from ExternalSecret)")
 secrets = {d["metadata"]["name"]: d["spec"] for d in of("ExternalSecret")}
-if sorted(secrets) != ["mongodb", "postgresql-keycloak", "postgresql-scheduling"]: bad.append(f"ExternalSecrets are {sorted(secrets)}")
+if sorted(secrets) != ["mongodb", "postgresql-keycloak", "postgresql-scheduling", "shp-opensearch"]: bad.append(f"ExternalSecrets are {sorted(secrets)}")
 for name, spec in secrets.items():
     if (spec["secretStoreRef"]["kind"], spec["secretStoreRef"]["name"]) != ("ClusterSecretStore", "oci-vault"): bad.append(f"{name}: not the oci-vault store")
 remote = {n: sorted(d["remoteRef"]["key"] for d in s["data"]) for n, s in secrets.items()}
 if remote.get("postgresql-keycloak") != ["keycloak-db-password"]: bad.append("keycloak database password is not the Vault secret Keycloak uses")
 if remote.get("postgresql-scheduling") == remote.get("postgresql-keycloak"): bad.append("scheduling and Keycloak databases share a password")
+if remote.get("shp-opensearch") != ["opensearch-password", "opensearch-username"]: bad.append("opensearch credentials do not match shp-opensearch Vault keys")
+# OpenSearch security + TLS + sizing and Ollama bge-m3 + sizing
+os_cm = yaml.safe_load(one("ConfigMap", "opensearch-config")["data"]["opensearch.yml"])
+if os_cm.get("plugins.security.disabled") is not False or os_cm.get("plugins.security.ssl.http.enabled") is not True:
+    bad.append("opensearch security plugin or HTTP TLS is disabled")
+os_pod = sets["opensearch"]["spec"]["template"]["spec"]
+if not any((v.get("secret") or {}).get("secretName") == "opensearch-tls" for v in os_pod.get("volumes", [])):
+    bad.append("opensearch does not mount Secret opensearch-tls")
+os_env = {e["name"]: e for e in os_pod["containers"][0]["env"]}
+if os_env.get("OPENSEARCH_JAVA_OPTS", {}).get("value") != "-Xms768m -Xmx768m":
+    bad.append("opensearch heap is not -Xms768m -Xmx768m")
+ol_c = sets["ollama"]["spec"]["template"]["spec"]["containers"][0]
+ol_env = {e["name"]: e.get("value") for e in ol_c["env"]}
+if (ol_env.get("OLLAMA_MAX_LOADED_MODELS"), ol_env.get("OLLAMA_NUM_PARALLEL"), ol_env.get("OLLAMA_KEEP_ALIVE")) != ("1", "2", "30m"):
+    bad.append(f"ollama env mismatch: {ol_env}")
+if not any(m["mountPath"] == "/root/.ollama" for m in ol_c["volumeMounts"]):
+    bad.append("ollama does not mount PVC at /root/.ollama")
 # Authentication on every database
 for name in ("postgresql-keycloak", "postgresql-scheduling"):
     env = {e["name"]: e for e in sets[name]["spec"]["template"]["spec"]["containers"][0]["env"]}
@@ -656,6 +706,9 @@ def admits_client_and_backup(policy, client_ns):
     return len(ps) == 2 and len(other) == 1 and (other[0].get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == client_ns
 if not admits_client_and_backup(policies["postgresql-keycloak"], "shp-iam"): bad.append("Keycloak database does not admit exactly shp-iam and the data backup pod on 5432")
 if not admits_client_and_backup(policies["postgresql-scheduling"], "shp-apps"): bad.append("scheduling database does not admit exactly shp-apps and the data backup pod on 5432")
+AI_PEER = [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "shp-apps"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "ai"}}}]
+if peers(policies["opensearch"], 9200) != AI_PEER: bad.append("opensearch does not admit exactly shp-apps/ai on 9200")
+if peers(policies["ollama"], 11434) != AI_PEER: bad.append("ollama does not admit exactly shp-apps/ai on 11434")
 if "shp-iam" in sources(policies["postgresql-scheduling"], 5432) or "shp-iam" in sources(policies["mongodb"], 27017): bad.append("shp-iam reaches a database that is not its own")
 # The pod labels and host that Keycloak (envs/oci/keycloak.yaml) points at must exist
 kc_policy = next(d for d in kc if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "keycloak")["spec"]["egress"]
@@ -719,6 +772,10 @@ need = {("monitoring", "grafana-admin"): {"admin-user", "admin-password"}, ("shp
         ("shp-apps", "shp-opensearch"): {"opensearch-username", "opensearch-password"},
         ("shp-apps", "shp-ai-db"): {"mongodb-uri"},
         ("shp-apps", "shp-ai-broker"): {"rabbitmq-url"},
+        ("shp-apps", "shp-ml-db"): {"mongodb-uri"},
+        ("shp-apps", "shp-ml-broker"): {"rabbitmq-url"},
+        ("shp-apps", "shp-audit-storage"): {"azurite-audit-account", "azurite-audit-key", "connection-string"},
+        ("shp-apps", "shp-oidc-clients"): {"shp-api", *(f"svc-{s}" for s in ("gateway", "scheduling", "clinical", "document", "notification", "audit", "ai", "ml"))},
         ("shp-apps", "shp-backup-keys"): {"backup-age-public-key"}, ("data", "redis-credentials"): {"redis-password"},
         ("data", "rabbitmq-credentials"): {"rabbitmq-default-user", "rabbitmq-default-pass"},
         ("data", "azurite-audit-credentials"): {"azurite-audit-account", "azurite-audit-key"},
@@ -727,6 +784,17 @@ need = {("monitoring", "grafana-admin"): {"admin-user", "admin-password"}, ("shp
 found = {(d["metadata"]["namespace"], d["metadata"]["name"]): {i["secretKey"] for i in d["spec"]["data"]} for d in external}
 for key, keys in need.items():
     if found.get(key) != keys: bad.append(f"ExternalSecret {key[0]}/{key[1]}: keys {sorted(found.get(key, []))}, expected {sorted(keys)}")
+secrets_doc = open("envs/oci/secrets.yaml").read()
+# Expand brace shorthand in envs/oci/secrets.yaml comments for Vault name documentation check
+expanded_doc = secrets_doc
+for m in re.finditer(r"([A-Za-z0-9_-]+)\{([A-Za-z0-9_,-]+)\}", secrets_doc):
+    expanded_doc += " " + " ".join(m.group(1) + item for item in m.group(2).split(","))
+all_ext = external + of(data, "ExternalSecret") + of(brokers, "ExternalSecret") + of(kc, "ExternalSecret") + of(load(f"{out}/backups-oci.yaml"), "ExternalSecret") + of(load(f"{out}/audit-copy-oci.yaml"), "ExternalSecret")
+for d in all_ext:
+    for item in d["spec"]["data"]:
+        vkey = item["remoteRef"]["key"]
+        if vkey not in expanded_doc:
+            bad.append(f"OCI Vault secret {vkey!r} (referenced by {d['metadata']['namespace']}/{d['metadata']['name']}) is not documented in envs/oci/secrets.yaml")
 
 # 3. No plaintext: no Secret object, no inline value anywhere in the render
 if of(secrets, "Secret"): bad.append("a Secret is rendered by shp-secrets")
@@ -1343,12 +1411,18 @@ for (ns, name), spec in certs.items():
 prom = certs.get(("monitoring", "prometheus-tls"), {}).get("dnsNames", [])
 for svc in ("prometheus", "kube-prometheus-stack-prometheus"):
     if f"{svc}.monitoring.svc.cluster.local" not in prom: bad.append(f"prometheus certificate has no SAN for Service {svc}")
+os_cert = certs.get(("data", "opensearch-tls"), {})
+if os_cert.get("commonName") != "opensearch.data.svc.cluster.local" or "client auth" not in os_cert.get("usages", []):
+    bad.append("opensearch-tls needs commonName opensearch.data.svc.cluster.local and client auth usage")
+ca_pols = [d for d in ca if d["kind"] == "ClusterPolicy" and d["metadata"]["name"] == "shp-sync-internal-ca-bundle"]
+if len(ca_pols) != 1 or "tls.key" in str(ca_pols[0]) or "ca.key" in str(ca_pols[0]) or "shp-internal-ca-bundle" not in str(ca_pols[0]):
+    bad.append("Kyverno ClusterPolicy shp-sync-internal-ca-bundle missing or exposes private key")
 routes = {d["metadata"]["name"]: d["spec"] for d in load(out + "/gateway-tls.yaml") if d["kind"] == "HTTPRoute"}
 if "RequestRedirect" not in str(routes.get("https-redirect")): bad.append("no HTTP->HTTPS redirect")
 if not all(w in str(routes.get("audit-exports")) for w in ("/api/v1/audit/exports", "no-store")): bad.append("audit export route")
 web = yaml.safe_load(open("envs/oci/web/values.yaml"))
 conf = "".join(f["content"] for f in web["configFiles"] if f["path"] == "/etc/nginx/shp-security-headers.conf")
-if not all(w in conf for w in ("default-src 'self';", "objectstorage.ap-singapore-1.oraclecloud.com")): bad.append("web CSP")
+if not all(w in conf for w in ("default-src 'self';", "img-src 'self' data: blob:;", "frame-src 'self' blob:;", "objectstorage.ap-singapore-1.oraclecloud.com")): bad.append("web CSP")
 print("  " + ("; ".join(bad) if bad else "ok: CA, certificates, redirect, audit export route, web CSP"))
 sys.exit(bool(bad))
 PY_TLS

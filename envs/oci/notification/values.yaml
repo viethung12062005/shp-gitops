@@ -1,6 +1,7 @@
 # notification on OCI. No Application until image.digest is set. Data settings: GOP-13.
+nameOverride: notification
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-notification
   digest: ""
 env:
   OTEL_SERVICE_NAME: notification
@@ -22,6 +23,8 @@ networkPolicy:
   enabled: true
   ingressFrom:
     - podSelector: {}
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+      podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:

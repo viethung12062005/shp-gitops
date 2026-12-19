@@ -1,10 +1,12 @@
 # audit on OCI. No Application until image.digest is set. Data settings: GOP-13.
+nameOverride: audit
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-audit
   digest: ""
 env:
   OTEL_SERVICE_NAME: audit
-  SHP_AUDIT_STORAGE_ENDPOINT: http://azurite.data.svc.cluster.local:10000
+  SHP_AUDIT_BLOB_CREATE_CONTAINER: "true"
+  SHP_AUDIT_SINK_LOKI_URL: "http://loki.observability.svc.cluster.local:3100"
 resources:
   requests: { cpu: 50m, memory: 384Mi }
   limits: { memory: 512Mi }
@@ -13,8 +15,7 @@ secretEnv:
   - { name: SPRING_MONGODB_URI, secretName: shp-audit-db, key: mongodb-uri }
   - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
   - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: SHP_AUDIT_STORAGE_ACCOUNT, secretName: shp-audit-storage, key: azurite-audit-account }
-  - { name: SHP_AUDIT_STORAGE_KEY, secretName: shp-audit-storage, key: azurite-audit-key }
+  - { name: AZURE_STORAGE_CONNECTION_STRING, secretName: shp-audit-storage, key: connection-string }
   - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-audit }
 networkPolicy:
   enabled: true
@@ -35,11 +36,12 @@ networkPolicy:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
       ports:
         - { port: 8080, protocol: TCP }
-    # OpenTelemetry Collector (OTLP/HTTP).
+    # OpenTelemetry Collector (OTLP/HTTP) and Loki audit query sink.
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
       ports:
         - { port: 4318, protocol: TCP }
+        - { port: 3100, protocol: TCP }
     # MongoDB (replica set rs0, single member)
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }

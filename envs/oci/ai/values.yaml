@@ -1,6 +1,7 @@
 # ai on OCI. No Application until image.digest is set. Data settings: GOP-13.
+nameOverride: ai
 image:
-  repository: ""            # FILL IN: ghcr.io/viethung12062005/<image>
+  repository: ghcr.io/viethung12062005/shp-ai
   digest: ""
 env:
   SHP_ENV: prod
@@ -10,18 +11,27 @@ env:
   DOCUMENT_URL: "http://document"
   EMBEDDING_MODEL: bge-m3
   OLLAMA_EMBED_ONLY: "true"
-  KB_CONTAINER: kb
-  OCR_CONTAINER: ai-ocr
+  KB_CONTAINER: shp-kb
+  OCR_CONTAINER: shp-ocr
   BLOB_STORE_PROVIDER: s3
   S3_PATH_STYLE: "true"
   S3_ENDPOINT_URL: ""               # FILL IN: https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
   S3_REGION: ""                     # FILL IN: OCI region, for example ap-singapore-1
   OPENSEARCH_URL: "https://opensearch.data.svc.cluster.local:9200"
-  # FILL IN: /etc/ssl/certs/shp-internal-ca.crt once microservice chart mounts ConfigMap shp-internal-ca-bundle (docs/tls-and-routes.md).
-  OPENSEARCH_CA_CERT: ""
+  OPENSEARCH_CA_CERT: "/etc/shp-ca/ca.crt"
   OLLAMA_URL: "http://ollama.data.svc.cluster.local:11434"
   ALLOWED_LLM_HOSTS: "api.deepseek.com,generativelanguage.googleapis.com"
-  TOKEN_ENDPOINT: ""                # FILL IN: https://<gateway.hostname>/idp/realms/shp/protocol/openid-connect/token
+  TOKEN_ENDPOINT: "http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token"
+extraVolumes:
+  - name: shp-internal-ca
+    configMap:
+      name: shp-internal-ca-bundle
+      items:
+        - { key: ca.crt, path: ca.crt }
+extraVolumeMounts:
+  - name: shp-internal-ca
+    mountPath: /etc/shp-ca
+    readOnly: true
 resources:
   requests: { cpu: 100m, memory: 512Mi }
   limits: { memory: 768Mi }
@@ -30,6 +40,7 @@ secretEnv:
   - { name: MONGODB_URI, secretName: shp-ai-db, key: mongodb-uri }
   - { name: RABBITMQ_URL, secretName: shp-ai-broker, key: rabbitmq-url }
   - { name: CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-ai }
+  - { name: EXCHANGE_CLIENT_SECRET, secretName: shp-oidc-clients, key: shp-api }
   - { name: S3_ACCESS_KEY_ID, secretName: shp-object-storage, key: s3-access-key }
   - { name: S3_SECRET_ACCESS_KEY, secretName: shp-object-storage, key: s3-secret-key }
   - { name: DEEPSEEK_API_KEY, secretName: shp-llm-credentials, key: deepseek-api-key }
