@@ -8,7 +8,7 @@ hostname: "161-118-219-146.sslip.io" # public host of the platform (issuer = htt
 image:                      # optimized arm64 SHP image (application repo, identity/keycloak/Dockerfile)
   repository: ghcr.io/viethung12062005/shp-keycloak
   tag: "26.8.3"
-  digest: "sha256:37c89b3b6b9b0ba1dff515880dd82b243b7db193e56274a96c3b8551a8da0c78"  # linux/arm64, published (CIT-14)
+  digest: "sha256:cda4f59890bf3bea980f2ca330f19798d977aa69cac4b43c87f562d593a95a8f"  # linux/arm64, sha-90a536b (includes shp-otp notification provider)
 start:
   optimized: true
 
