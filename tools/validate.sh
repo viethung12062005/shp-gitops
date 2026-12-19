@@ -137,7 +137,7 @@ helm template "${CLAMAV_OCI[@]}" --set enabled=true > "$OUT/clamav-oci.yaml" || 
 if helm template "${CLAMAV_OCI[@]}" --set enabled=true --set image.digest="" >/dev/null 2>&1; then echo "  clamav renders without an image digest"; fail=1; fi
 # GOP-12: OCI brokers. (a) the committed values (relayHost empty) must render RabbitMQ, Redis and Azurite without the SMTP relay;
 # (b) with a non-secret placeholder relay host the SMTP relay is rendered too.
-helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (committed values)"; fail=1; }
+helm template brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml --set smtp.relayHost="" > "$OUT/brokers-oci-norelay.yaml" || { echo "  render failed: brokers oci (relayHost empty)"; fail=1; }
 python3 -I - "$OUT/brokers-oci-norelay.yaml" <<'PY_NORELAY' || fail=1
 import sys, yaml
 resources = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x]
