@@ -6,6 +6,10 @@
 env:
   OIDC_AUTHORITY: "https://161-118-219-146.sslip.io/idp/realms/shp"
   OIDC_AUDIENCE: shp-api
+  OIDC_JWK_SET_URI: "http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/certs"
+  SHP_AUTH_JWK_SET_URI: "http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/certs"
+  OIDC_TOKEN_ENDPOINT: "http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token"
+  TOKEN_ENDPOINT: "http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token"
   SHP_REQUIRE_MFA_FOR_STAFF: "true"
   # Traces and metrics: OpenTelemetry Collector (observability); the collector ships logs to Loki, services do not.
   OTEL_EXPORTER_OTLP_ENDPOINT: http://opentelemetry-collector.observability.svc.cluster.local:4318
