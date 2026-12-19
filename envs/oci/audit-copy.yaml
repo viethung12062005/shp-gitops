@@ -5,3 +5,6 @@ s3:
 image:
   repository: ghcr.io/viethung12062005/shp-audit-copy
   digest: "sha256:5df465d37be646f48e3fed83d9a94aed70436129f974664f8a53cf12a326cb3a"
+resources:
+  requests: { cpu: 30m, memory: 128Mi }
+  limits: { memory: 512Mi }
