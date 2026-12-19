@@ -12,6 +12,9 @@ image:
   repository: ghcr.io/viethung12062005/shp-backups   # arm64 image with bash, postgresql-client 17, mongodb-database-tools, age, aws-cli v2, curl, jq
   tag: ""
   digest: "sha256:8ae54f4db425b421a9a041ed6c47934f09a5b2ff0d0e3ba1f035f3030d018f48"
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }
 # The RabbitMQ definitions and the Keycloak realm export stay off until shp-brokers (management plugin, port 15672) and
 # shp-keycloak (ingress on 8080) admit the backup pods; the Keycloak realm is already inside the postgres-keycloak dump.
 jobs:
