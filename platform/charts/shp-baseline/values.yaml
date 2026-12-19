@@ -35,6 +35,9 @@ gateway:
   httpsRedirect: false
   auditExportRoute:
     enabled: false
+  # Optional Envoy BackendTrafficPolicy HTTP request timeout for the `gateway` HTTPRoute (e.g. "45s" for AI fallback
+  # chains and cold local embedding model loads). Empty disables the policy (Envoy Gateway default 15s).
+  apiRequestTimeout: ""
   clientTrafficPolicy:
     # Needs the Envoy Gateway CRDs (platform/addons/envoy-gateway, installed by the platform ApplicationSet).
     enabled: true

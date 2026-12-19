@@ -121,4 +121,23 @@ spec:
             set: [ { name: Cache-Control, value: no-store } ]
       backendRefs: [ { name: gateway, port: 80 } ]
 {{- end }}
+{{- if $g.apiRequestTimeout }}
+---
+# Allow long-running AI RAG / extraction fallback chains (primary + fallback provider + cold local embeddings) to
+# complete cleanly without Envoy's default 15s request timeout returning 504.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: shp-gateway-api-timeout
+  namespace: {{ .Values.appsNamespace }}
+  labels:
+    app.kubernetes.io/part-of: smart-hospital-platform
+    shp.example.org/apps: "true"
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: gateway }
+  timeout:
+    http:
+      requestTimeout: {{ $g.apiRequestTimeout | quote }}
+{{- end }}
 {{- end }}
