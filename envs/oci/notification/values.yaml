@@ -5,6 +5,7 @@ image:
   digest: "sha256:b754adce03718ecbff8afd5563a76b2d4141f54064aca011f9dd323b1e746153"
 env:
   OTEL_SERVICE_NAME: notification
+  OIDC_AUDIENCE: svc-notification
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
   SPRING_MAIL_HOST: smtp.data.svc.cluster.local

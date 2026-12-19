@@ -6,6 +6,7 @@ image:
 env:
   SHP_ENV: prod
   OTEL_SERVICE_NAME: ai
+  OIDC_AUDIENCE: svc-ai
   CLINICAL_URL: "http://clinical"
   SCHEDULING_URL: "http://scheduling"
   DOCUMENT_URL: "http://document"

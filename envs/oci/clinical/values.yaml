@@ -5,6 +5,7 @@ image:
   digest: "sha256:6d8f3aa9cfa4d668c828ddcc5bce1ba887d87cd25dbd9ae1edd181b2df82f088"
 env:
   OTEL_SERVICE_NAME: clinical
+  OIDC_AUDIENCE: svc-clinical
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:

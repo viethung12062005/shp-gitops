@@ -5,6 +5,7 @@ image:
   digest: "sha256:c3efa06c60424fb62fb2914c688b6152defde1e83779acca4788a105fc1186f1"
 env:
   OTEL_SERVICE_NAME: scheduling
+  OIDC_AUDIENCE: svc-scheduling
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql-scheduling.data.svc.cluster.local:5432/scheduling
   SPRING_DATASOURCE_USERNAME: scheduling
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
