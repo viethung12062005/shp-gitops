@@ -95,7 +95,9 @@ spec:
                 description: "SHP internal OpenSearch user"
               EOF
               chmod 0600 /security-config/internal_users.yml
-              cp /tls-src/tls.crt /tls-src/ca.crt /tls-pkcs8/
+              rm -f /tls-pkcs8/tls.crt /tls-pkcs8/ca.crt /tls-pkcs8/tls.key
+              cat /tls-src/tls.crt > /tls-pkcs8/tls.crt
+              cat /tls-src/ca.crt > /tls-pkcs8/ca.crt
               openssl pkcs8 -topk8 -nocrypt -in /tls-src/tls.key -out /tls-pkcs8/tls.key
               chmod 0400 /tls-pkcs8/tls.key
           env:
