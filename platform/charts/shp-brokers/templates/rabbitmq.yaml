@@ -53,6 +53,10 @@ spec:
         - name: rabbitmq
           image: {{ .Values.rabbitmq.image.repository }}:{{ .Values.rabbitmq.image.tag }}@{{ required "rabbitmq.image.digest is required" .Values.rabbitmq.image.digest }}
           imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - "chmod 600 /var/lib/rabbitmq/.erlang.cookie 2>/dev/null || true; exec docker-entrypoint.sh rabbitmq-server"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
