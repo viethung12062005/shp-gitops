@@ -2,7 +2,7 @@
 nameOverride: clinical
 image:
   repository: ghcr.io/viethung12062005/shp-clinical
-  digest: "sha256:292eef4a8be84b5ab65a95d4c7f72803a802a7ac6ad4d2cef5f53f99bc96d82a"
+  digest: "sha256:5a777e3b279dabd7d113e86e5d292f0a3fe12a4a4a36ab84e35c710670097381"
 env:
   OTEL_SERVICE_NAME: clinical
   OIDC_AUDIENCE: svc-clinical
