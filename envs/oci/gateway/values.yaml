@@ -2,7 +2,7 @@
 nameOverride: gateway
 image:
   repository: ghcr.io/viethung12062005/shp-gateway
-  digest: "sha256:9d36302c0cd2920e4f3a3958cbb6bc2ffe97c190f1ad5ba91be8fb070b4044b1"
+  digest: "sha256:79f07d196137cbcc70cb479e91181c2f178b1f088579e9fc439a29c76fd6e374"
 env:
   OTEL_SERVICE_NAME: gateway
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
@@ -16,42 +16,42 @@ env:
   SHP_UPSTREAM_ML: http://ml
 httpRoute:
   enabled: true
-  parentRefs: [ { name: shp-gateway } ]
+  parentRefs: [{name: shp-gateway}]
   pathPrefixes: [/fhir, /api]
 resources:
-  requests: { cpu: 100m, memory: 384Mi }
-  limits: { memory: 768Mi }
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-gateway }
+  - {name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-gateway}
 networkPolicy:
   enabled: true
   ingressFrom:
-    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } }
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # Redis
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports:
-        - { port: 6379, protocol: TCP }
+        - {port: 6379, protocol: TCP}
