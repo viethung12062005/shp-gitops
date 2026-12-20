@@ -73,4 +73,5 @@ networkPolicy:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
           podSelector: {matchLabels: {app.kubernetes.io/name: smtp}}
       ports:
+        - {port: 587, protocol: TCP}
         - {port: 1587, protocol: TCP}

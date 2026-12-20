@@ -71,6 +71,8 @@ spec:
   template:
     metadata:
       labels: { app.kubernetes.io/name: smtp }
+      annotations:
+        checksum/maddy-conf: {{ printf "%s|%s" .Values.smtp.relayHost .Values.smtp.allowedSenderDomains | sha256sum | quote }}
     spec:
       automountServiceAccountToken: false
       securityContext:
