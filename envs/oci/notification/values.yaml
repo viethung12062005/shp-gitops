@@ -2,7 +2,7 @@
 nameOverride: notification
 image:
   repository: ghcr.io/viethung12062005/shp-notification
-  digest: "sha256:b754adce03718ecbff8afd5563a76b2d4141f54064aca011f9dd323b1e746153"
+  digest: "sha256:2d834d1721c1915a2c3ab19883d3a0a36c718f9e385a8bc04ac19e830518a265"
 env:
   OTEL_SERVICE_NAME: notification
   OIDC_AUDIENCE: svc-notification
@@ -11,62 +11,62 @@ env:
   SPRING_MAIL_HOST: smtp.data.svc.cluster.local
   SPRING_MAIL_PORT: "587"
 resources:
-  requests: { cpu: 50m, memory: 384Mi }
-  limits: { memory: 512Mi }
+  requests: {cpu: 50m, memory: 384Mi}
+  limits: {memory: 512Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_MONGODB_URI, secretName: shp-notification-db, key: mongodb-uri }
-  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-notification }
+  - {name: SPRING_MONGODB_URI, secretName: shp-notification-db, key: mongodb-uri}
+  - {name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password}
+  - {name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user}
+  - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-notification}
 networkPolicy:
   enabled: true
   ingressFrom:
     - podSelector: {}
-    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
-      podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: keycloak}}
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # Redis
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports:
-        - { port: 6379, protocol: TCP }
+        - {port: 6379, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
     # SMTP relay (Service port 587 -> container port 1587)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: smtp } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: smtp}}
       ports:
-        - { port: 1587, protocol: TCP }
+        - {port: 1587, protocol: TCP}
