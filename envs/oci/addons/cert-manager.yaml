@@ -1,9 +1,10 @@
-# Single node (GOP-14). All of cert-manager: 30m, 128Mi, limit 256Mi.
+# Single node (GOP-14). Raised memory limits (especially cainjector 64Mi -> 256Mi) to prevent ShpContainerOOMKilled
+# during CRD/webhook informer sync across Kyverno, ESO, Envoy Gateway, Argo CD, and Prometheus Operator CRDs.
 replicaCount: 1
-resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 128Mi } }
+resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 256Mi } }
 webhook:
   replicaCount: 1
-  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+  resources: { requests: { cpu: 10m, memory: 48Mi }, limits: { memory: 128Mi } }
 cainjector:
   replicaCount: 1
-  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+  resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 256Mi } }
