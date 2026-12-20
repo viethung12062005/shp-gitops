@@ -7,6 +7,9 @@
 postgresql:
   image:
     digest: "sha256:1028ec6649ae330d1241adea250c7ce84abaaf13e4f38ce5e422431f42c48ee7"  # docker.io/library/postgres:17.5 (linux/arm64)
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
   instances:
     keycloak:
       clients:
@@ -21,6 +24,10 @@ postgresql:
 mongodb:
   image:
     digest: "sha256:a76cbb4d4f8410d918acd7864851d989dc098a302f08130272431f687d71ff07"  # docker.io/library/mongo:8.0.4 (linux/arm64)
+  wiredTigerCacheSizeGB: "0.5"
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1280Mi }
   clients:
     - { namespace: shp-apps, podSelector: { app.kubernetes.io/name: ai } }
     - { namespace: shp-apps, podSelector: { app.kubernetes.io/name: audit } }
