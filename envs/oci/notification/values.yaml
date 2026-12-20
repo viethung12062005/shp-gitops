@@ -2,7 +2,7 @@
 nameOverride: notification
 image:
   repository: ghcr.io/viethung12062005/shp-notification
-  digest: "sha256:2d834d1721c1915a2c3ab19883d3a0a36c718f9e385a8bc04ac19e830518a265"
+  digest: "sha256:983ae8fc76232c3fb6409e5f4a46375441d9267ca28c4b716aab8bb25ada7b85"
 env:
   OTEL_SERVICE_NAME: notification
   OIDC_AUDIENCE: svc-notification
