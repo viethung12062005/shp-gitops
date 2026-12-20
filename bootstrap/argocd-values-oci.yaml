@@ -32,7 +32,7 @@ server:
   replicas: 1
   service:
     type: ClusterIP
-  resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 128Mi } }
+  resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
 controller:
   replicas: 1
   env:
@@ -44,9 +44,14 @@ repoServer:
   resources: { requests: { cpu: 40m, memory: 256Mi }, limits: { memory: 512Mi } }
 applicationSet:
   replicas: 1
-  resources: { requests: { cpu: 15m, memory: 64Mi }, limits: { memory: 64Mi } }
+  resources: { requests: { cpu: 15m, memory: 64Mi }, limits: { memory: 128Mi } }
 redis:
-  resources: { requests: { cpu: 15m, memory: 32Mi }, limits: { memory: 32Mi } }
+  extraArgs:
+    - --maxmemory
+    - 280mb
+    - --maxmemory-policy
+    - allkeys-lru
+  resources: { requests: { cpu: 25m, memory: 96Mi }, limits: { memory: 384Mi } }
 dex:
   enabled: false
 notifications:
