@@ -2,22 +2,22 @@
 nameOverride: audit
 image:
   repository: ghcr.io/viethung12062005/shp-audit
-  digest: "sha256:13bafe002634acbd59cc36dd8ace2fac85983ec0ec5cb129fdede2a3142b8741"
+  digest: "sha256:fe2195f30590dc9dc0fff3c6be3732ee64d26cb89802a533fc821eab52dfb2ef"
 env:
   OTEL_SERVICE_NAME: audit
   OIDC_AUDIENCE: svc-audit
   SHP_AUDIT_BLOB_CREATE_CONTAINER: "true"
   SHP_AUDIT_SINK_LOKI_URL: "http://loki.observability.svc.cluster.local:3100"
 resources:
-  requests: { cpu: 50m, memory: 384Mi }
-  limits: { memory: 512Mi }
+  requests: {cpu: 50m, memory: 384Mi}
+  limits: {memory: 512Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_MONGODB_URI, secretName: shp-audit-db, key: mongodb-uri }
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: AZURE_STORAGE_CONNECTION_STRING, secretName: shp-audit-storage, key: connection-string }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-audit }
+  - {name: SPRING_MONGODB_URI, secretName: shp-audit-db, key: mongodb-uri}
+  - {name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user}
+  - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
+  - {name: AZURE_STORAGE_CONNECTION_STRING, secretName: shp-audit-storage, key: connection-string}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-audit}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -25,39 +25,39 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP) and Loki audit query sink.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
-        - { port: 3100, protocol: TCP }
+        - {port: 4318, protocol: TCP}
+        - {port: 3100, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
     # Azurite: the audit store only (no other service has this rule)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: azurite } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: azurite}}
       ports:
-        - { port: 10000, protocol: TCP }
+        - {port: 10000, protocol: TCP}
