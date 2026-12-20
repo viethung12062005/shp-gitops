@@ -2,7 +2,7 @@
 nameOverride: audit
 image:
   repository: ghcr.io/viethung12062005/shp-audit
-  digest: "sha256:fe2195f30590dc9dc0fff3c6be3732ee64d26cb89802a533fc821eab52dfb2ef"
+  digest: "sha256:6ec2e1ff6e828899976a692a64681c27a1e5bd9fa8eee06672c79323a5a76c79"
 env:
   OTEL_SERVICE_NAME: audit
   OIDC_AUDIENCE: svc-audit
