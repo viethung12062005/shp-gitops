@@ -2,7 +2,7 @@
 nameOverride: scheduling
 image:
   repository: ghcr.io/viethung12062005/shp-scheduling
-  digest: "sha256:c3efa06c60424fb62fb2914c688b6152defde1e83779acca4788a105fc1186f1"
+  digest: "sha256:8f23338a7a38fa2e50466c11869308164b0d69e4cdd001f4accd556dcae11938"
 env:
   OTEL_SERVICE_NAME: scheduling
   OIDC_AUDIENCE: svc-scheduling
@@ -11,15 +11,15 @@ env:
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
-  requests: { cpu: 150m, memory: 512Mi }
-  limits: { memory: 640Mi }
+  requests: {cpu: 150m, memory: 512Mi}
+  limits: {memory: 640Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_DATASOURCE_PASSWORD, secretName: shp-scheduling-db, key: db-password }
-  - { name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password }
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-scheduling }
+  - {name: SPRING_DATASOURCE_PASSWORD, secretName: shp-scheduling-db, key: db-password}
+  - {name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password}
+  - {name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user}
+  - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-scheduling}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -27,38 +27,38 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # PostgreSQL of scheduling
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: postgresql-scheduling } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: postgresql-scheduling}}
       ports:
-        - { port: 5432, protocol: TCP }
+        - {port: 5432, protocol: TCP}
     # Redis
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports:
-        - { port: 6379, protocol: TCP }
+        - {port: 6379, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
