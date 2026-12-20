@@ -2,7 +2,7 @@
   "realm": "shp",
   "enabled": true,
   "displayName": "Smart Hospital",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
   "registrationFlow": "shp registration",
   "editUsernameAllowed": false,
   "loginWithEmailAllowed": true,
