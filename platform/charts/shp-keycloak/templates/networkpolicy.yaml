@@ -90,11 +90,13 @@ spec:
       ports: [ { port: 443, protocol: TCP } ]
     {{- end }}
     {{- if .Values.otp.enabled }}
-    # OTP verification via notification service
+    # OTP verification via notification service (Service port 80 -> targetPort 8080)
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.appsNamespace }} } }
           podSelector: { matchLabels: { app.kubernetes.io/name: notification } }
-      ports: [ { port: 8080, protocol: TCP } ]
+      ports:
+        - { port: 80, protocol: TCP }
+        - { port: 8080, protocol: TCP }
     {{- end }}
     {{- if .Values.audit.enabled }}
     # RabbitMQ audit event publishing

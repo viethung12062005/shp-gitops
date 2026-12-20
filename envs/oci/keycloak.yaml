@@ -49,7 +49,7 @@ jvm:                        # same as the image smoke test (tools/identity/smoke
 otp:
   enabled: true
   provider: notification
-  notificationBaseUrl: http://notification.shp-apps.svc.cluster.local:8080
+  notificationBaseUrl: http://notification.shp-apps.svc.cluster.local
   tokenUrl: http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token
   clientId: svc-keycloak
   secretName: keycloak-otp-client
