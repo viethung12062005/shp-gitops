@@ -2,7 +2,7 @@
 nameOverride: document
 image:
   repository: ghcr.io/viethung12062005/shp-document
-  digest: "sha256:7a8dd647af65f379f212c31ba6b5e902fe691038daff5543ae6d0932734523c3"
+  digest: "sha256:8313824e2121f5b46923f8672b399dd39dffa29a26e2f0a552d04f73dace31e7"
 env:
   OTEL_SERVICE_NAME: document
   OIDC_AUDIENCE: svc-document
@@ -11,20 +11,20 @@ env:
   SHP_BLOB_S3_ENDPOINT: "https://axer6cuadi59.compat.objectstorage.ap-singapore-1.oraclecloud.com"
   SHP_BLOB_S3_REGION: "ap-singapore-1"
   SHP_BLOB_S3_PATH_STYLE: "true"
-  SHP_BLOB_DOCUMENTS_CONTAINER: shp-documents   # private bucket
+  SHP_BLOB_DOCUMENTS_CONTAINER: shp-documents # private bucket
   SHP_BLOB_QUARANTINE_CONTAINER: shp-quarantine # private bucket
-  SHP_BLOB_KB_CONTAINER: shp-kb                 # private bucket
+  SHP_BLOB_KB_CONTAINER: shp-kb # private bucket
 resources:
-  requests: { cpu: 50m, memory: 384Mi }
-  limits: { memory: 512Mi }
+  requests: {cpu: 50m, memory: 384Mi}
+  limits: {memory: 512Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
-  - { name: SPRING_MONGODB_URI, secretName: shp-document-db, key: mongodb-uri }
-  - { name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user }
-  - { name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass }
-  - { name: AWS_ACCESS_KEY_ID, secretName: shp-object-storage, key: s3-access-key }
-  - { name: AWS_SECRET_ACCESS_KEY, secretName: shp-object-storage, key: s3-secret-key }
-  - { name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-document }
+  - {name: SPRING_MONGODB_URI, secretName: shp-document-db, key: mongodb-uri}
+  - {name: SPRING_RABBITMQ_USERNAME, secretName: shp-rabbitmq, key: rabbitmq-default-user}
+  - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
+  - {name: AWS_ACCESS_KEY_ID, secretName: shp-object-storage, key: s3-access-key}
+  - {name: AWS_SECRET_ACCESS_KEY, secretName: shp-object-storage, key: s3-secret-key}
+  - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-document}
 networkPolicy:
   enabled: true
   ingressFrom:
@@ -32,43 +32,43 @@ networkPolicy:
   # Egress per flow. Helm REPLACES the shared list, so DNS, Keycloak and the collector are repeated. No catch-all rule.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
     # Same namespace: gateway -> service and /internal calls.
     - to:
         - podSelector: {}
     # Keycloak: token signing keys (JWKS) only.
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: shp-iam } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shp-iam}}
       ports:
-        - { port: 8080, protocol: TCP }
+        - {port: 8080, protocol: TCP}
     # OpenTelemetry Collector (OTLP/HTTP).
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
       ports:
-        - { port: 4318, protocol: TCP }
+        - {port: 4318, protocol: TCP}
     # MongoDB (replica set rs0, single member)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: mongodb } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: mongodb}}
       ports:
-        - { port: 27017, protocol: TCP }
+        - {port: 27017, protocol: TCP}
     # RabbitMQ
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rabbitmq}}
       ports:
-        - { port: 5672, protocol: TCP }
+        - {port: 5672, protocol: TCP}
     # ClamAV (antivirus scan daemon, when enabled)
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
-          podSelector: { matchLabels: { app.kubernetes.io/name: clamav } }
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: clamav}}
       ports:
-        - { port: 3310, protocol: TCP }
+        - {port: 3310, protocol: TCP}
     # HTTPS to the Internet (OCI Object Storage / LLM provider): never private ranges nor the metadata address.
     - to:
-        - ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] }
+        - ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}
       ports:
-        - { port: 443, protocol: TCP }
+        - {port: 443, protocol: TCP}
