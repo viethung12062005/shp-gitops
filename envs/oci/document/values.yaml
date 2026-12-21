@@ -2,7 +2,7 @@
 nameOverride: document
 image:
   repository: ghcr.io/viethung12062005/shp-document
-  digest: "sha256:1c4b9461acf68cce4853651bf6c8ec6779dd7aecb11666ae7bb1e757f5b497be"
+  digest: "sha256:3c586f41a20ff8b18f2499bfb686b474fcacebc80dadb9be47f2f6ec10e38d0c"
 env:
   OTEL_SERVICE_NAME: document
   OIDC_AUDIENCE: svc-document
