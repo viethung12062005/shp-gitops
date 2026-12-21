@@ -20,14 +20,13 @@ curl_quote() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 DB_WAIT_SECONDS=${DB_WAIT_SECONDS:-120}
 DB_WAIT_INTERVAL=${DB_WAIT_INTERVAL:-3}
 wait_postgres() {
-  local waited=0
+  local deadline=$((SECONDS + DB_WAIT_SECONDS))
   until pg_isready --quiet; do
-    if [ "$waited" -ge "$DB_WAIT_SECONDS" ]; then
+    if [ "$SECONDS" -ge "$deadline" ]; then
       echo "backup $COMPONENT: postgres not ready after ${DB_WAIT_SECONDS}s; giving up" >&2
       return 1
     fi
     sleep "$DB_WAIT_INTERVAL"
-    waited=$((waited + DB_WAIT_INTERVAL))
   done
 }
 dump_postgres() { wait_postgres && pg_dump --format=custom --no-password; }
