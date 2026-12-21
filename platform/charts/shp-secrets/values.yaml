@@ -50,6 +50,9 @@ externalSecrets:
   - name: shp-clinical-keys               # national ID encryption and hash keys: created once in Vault, never generated at runtime (ADR-0025)
     namespace: shp-apps
     data: { national-id-enc-key: national-id-enc-key, national-id-hash-key: national-id-hash-key }
+  - name: shp-keycloak-admin              # Keycloak realm shp staff provisioning & TOTP reset (USER-MANAGE-ADM)
+    namespace: shp-apps
+    data: { admin-password: keycloak-admin-password }
   - name: shp-object-storage              # OCI Object Storage, S3 compatibility API
     namespace: shp-apps
     data: { s3-access-key: s3-access-key, s3-secret-key: s3-secret-key }

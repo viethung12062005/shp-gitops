@@ -10,6 +10,11 @@ env:
   SHP_CLINICAL_INTERNAL_ROLES_CLIENTS: "svc-scheduling,svc-ai"
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
+  SHP_KEYCLOAK_ADMIN_URL: "http://keycloak.shp-iam.svc.cluster.local:8080/idp"
+  SHP_KEYCLOAK_ADMIN_REALM: "shp"
+  SHP_KEYCLOAK_ADMIN_AUTH_REALM: "master"
+  SHP_KEYCLOAK_ADMIN_CLIENT_ID: "admin-cli"
+  SHP_KEYCLOAK_ADMIN_USER: "admin"
 resources:
   requests: {cpu: 100m, memory: 512Mi}
   limits: {memory: 640Mi}
@@ -21,6 +26,7 @@ secretEnv:
   - {name: SPRING_RABBITMQ_PASSWORD, secretName: shp-rabbitmq, key: rabbitmq-default-pass}
   - {name: SHP_CLINICAL_NATIONAL_ID_ENC_KEY, secretName: shp-clinical-keys, key: national-id-enc-key}
   - {name: SHP_CLINICAL_NATIONAL_ID_HASH_KEY, secretName: shp-clinical-keys, key: national-id-hash-key}
+  - {name: SHP_KEYCLOAK_ADMIN_PASSWORD, secretName: shp-keycloak-admin, key: admin-password}
   - {name: OIDC_CLIENT_SECRET, secretName: shp-oidc-clients, key: svc-clinical}
 networkPolicy:
   enabled: true
