@@ -2,7 +2,7 @@
 nameOverride: scheduling
 image:
   repository: ghcr.io/viethung12062005/shp-scheduling
-  digest: "sha256:bd1747c835589edfa420ff451320dd61eabf78ec5e40c140a10da9c81487d75e"
+  digest: "sha256:25d45f9c272baf679fe041076d996bcca381b117fcc4bc5a13560faddb96198c"
 env:
   OTEL_SERVICE_NAME: scheduling
   OIDC_AUDIENCE: svc-scheduling
