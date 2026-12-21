@@ -2,7 +2,7 @@
 nameOverride: gateway
 image:
   repository: ghcr.io/viethung12062005/shp-gateway
-  digest: "sha256:79f07d196137cbcc70cb479e91181c2f178b1f088579e9fc439a29c76fd6e374"
+  digest: "sha256:92a7ea1f0568977b25dffd66b1a89cf4fa2b04b994f9dfcae47758c3357ae07b"
 env:
   OTEL_SERVICE_NAME: gateway
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
