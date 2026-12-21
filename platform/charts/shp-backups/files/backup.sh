@@ -16,7 +16,20 @@ esac
 # Credentials go to curl through a config on stdin, so they never appear in a process list.
 curl_quote() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
-dump_postgres() { pg_dump --format=custom --no-password; }
+# A brand new pod may not reach the database yet (network policy not programmed): retry before the dump, then fail clearly.
+DB_WAIT_SECONDS=${DB_WAIT_SECONDS:-120}
+DB_WAIT_INTERVAL=${DB_WAIT_INTERVAL:-3}
+wait_postgres() {
+  local deadline=$((SECONDS + DB_WAIT_SECONDS))
+  until pg_isready --quiet; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "backup $COMPONENT: postgres not ready after ${DB_WAIT_SECONDS}s; giving up" >&2
+      return 1
+    fi
+    sleep "$DB_WAIT_INTERVAL"
+  done
+}
+dump_postgres() { wait_postgres && pg_dump --format=custom --no-password; }
 dump_mongodb() {
   mongodump --host "${MONGO_REPLSET}/${MONGO_HOST}" --username "$MONGO_USER" --password "$MONGO_PASSWORD" \
     --authenticationDatabase admin --archive --gzip --quiet
