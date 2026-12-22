@@ -5,6 +5,8 @@ image:
   digest: "sha256:c24165fd4f48710d92558a6a0426adfbf4447de1f63371a341655aa3072828a6"
 env:
   OTEL_SERVICE_NAME: clinical
+  # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
+  JAVA_TOOL_OPTIONS: "-Xmx640m"
   OIDC_AUDIENCE: svc-clinical
   SHP_CLINICAL_INTERNAL_IDENTITY_ALLOWED_CLIENTS: "svc-scheduling,svc-document,svc-notification,svc-ai,svc-audit"
   SHP_CLINICAL_INTERNAL_ROLES_CLIENTS: "svc-scheduling,svc-ai"
@@ -16,8 +18,8 @@ env:
   SHP_KEYCLOAK_ADMIN_CLIENT_ID: "admin-cli"
   SHP_KEYCLOAK_ADMIN_USER: "admin"
 resources:
-  requests: {cpu: 100m, memory: 512Mi}
-  limits: {memory: 640Mi}
+  requests: {cpu: 100m, memory: 768Mi}
+  limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
   - {name: SPRING_MONGODB_URI, secretName: shp-clinical-db, key: mongodb-uri}

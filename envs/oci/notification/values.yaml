@@ -5,6 +5,8 @@ image:
   digest: "sha256:2aedca038f447ad92650508b5d5e09476cbc9c8b9cce3b0639c175746f8f6aa7"
 env:
   OTEL_SERVICE_NAME: notification
+  # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
+  JAVA_TOOL_OPTIONS: "-Xmx448m"
   OIDC_AUDIENCE: svc-notification
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
@@ -15,8 +17,8 @@ env:
   SHP_NOTIFICATION_CHANNEL_EMAIL_MODE: "real"
   SHP_NOTIFICATION_CHANNEL_EMAIL_FROM: "viethung12062005@gmail.com"
 resources:
-  requests: {cpu: 50m, memory: 384Mi}
-  limits: {memory: 512Mi}
+  requests: {cpu: 50m, memory: 576Mi}
+  limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
   - {name: SPRING_MONGODB_URI, secretName: shp-notification-db, key: mongodb-uri}
