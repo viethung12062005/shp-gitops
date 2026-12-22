@@ -46,3 +46,26 @@ tests:
       - expr: ALERTS
         eval_time: 80m
         exp_samples: []
+  - name: HTTP 408 timeouts count toward availability and booking SLO errors and fire fast burn alerts
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status="201"}'
+        values: '0+45x30'
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status="408"}'
+        values: '0+15x30'
+    promql_expr_test:
+      - expr: slo:availability:error_ratio5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'slo:availability:error_ratio5m{slo="availability", slo_target="0.999"}'
+            value: 0.25
+      - expr: slo:p2_booking_success:error_ratio5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'slo:p2_booking_success:error_ratio5m{slo="p2-booking-success", slo_target="0.999"}'
+            value: 0.25
+      - expr: count(ALERTS{alertstate="firing", alertname=~"SLOAvailabilityBurnRateFast|SLOP2BookingSuccessBurnRateFast"})
+        eval_time: 20m
+        exp_samples:
+          - labels: '{}'
+            value: 2
