@@ -307,7 +307,7 @@ else:
                 print(f"  {chart}: ServiceMonitor {name}")
     for name, value in sorted(sizes.items()):
         print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
-    expected = {"/Prometheus": ("100m", "768Mi", "896Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
+    expected = {"/Prometheus": ("100m", "1024Mi", "1536Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
                 "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "256Mi", "512Mi"),
                 "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "192Mi", "384Mi"),
                 "/grafana-sc-dashboard": ("10m", "64Mi", "128Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
@@ -671,8 +671,8 @@ os_pod = sets["opensearch"]["spec"]["template"]["spec"]
 if not any((v.get("secret") or {}).get("secretName") == "opensearch-tls" for v in os_pod.get("volumes", [])):
     bad.append("opensearch does not mount Secret opensearch-tls")
 os_env = {e["name"]: e for e in os_pod["containers"][0]["env"]}
-if os_env.get("OPENSEARCH_JAVA_OPTS", {}).get("value") != "-Xms768m -Xmx768m":
-    bad.append("opensearch heap is not -Xms768m -Xmx768m")
+if os_env.get("OPENSEARCH_JAVA_OPTS", {}).get("value") != "-Xms896m -Xmx896m":
+    bad.append("opensearch heap is not -Xms896m -Xmx896m")
 ol_c = sets["ollama"]["spec"]["template"]["spec"]["containers"][0]
 ol_env = {e["name"]: e.get("value") for e in ol_c["env"]}
 if (ol_env.get("OLLAMA_MAX_LOADED_MODELS"), ol_env.get("OLLAMA_NUM_PARALLEL"), ol_env.get("OLLAMA_KEEP_ALIVE")) != ("1", "2", "30m"):

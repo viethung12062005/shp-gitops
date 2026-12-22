@@ -17,6 +17,19 @@ postgresql:
           podSelector: { app.kubernetes.io/name: keycloak }
         - { namespace: data, podSelector: { app.kubernetes.io/component: backup } }
     scheduling:
+      resources:
+        requests: { cpu: 50m, memory: 512Mi }
+        limits: { memory: 1024Mi }
+      args:
+        - postgres
+        - -c
+        - shared_buffers=256MB
+        - -c
+        - effective_cache_size=768MB
+        - -c
+        - max_connections=150
+        - -c
+        - work_mem=4MB
       clients:
         - namespace: shp-apps
           podSelector: { app.kubernetes.io/name: scheduling }
@@ -24,10 +37,10 @@ postgresql:
 mongodb:
   image:
     digest: "sha256:a76cbb4d4f8410d918acd7864851d989dc098a302f08130272431f687d71ff07"  # docker.io/library/mongo:8.0.4 (linux/arm64)
-  wiredTigerCacheSizeGB: "0.5"
+  wiredTigerCacheSizeGB: "0.75"
   resources:
-    requests: { cpu: 100m, memory: 512Mi }
-    limits: { memory: 1280Mi }
+    requests: { cpu: 100m, memory: 768Mi }
+    limits: { memory: 1792Mi }
   clients:
     - { namespace: shp-apps, podSelector: { app.kubernetes.io/name: ai } }
     - { namespace: shp-apps, podSelector: { app.kubernetes.io/name: audit } }
@@ -40,6 +53,10 @@ opensearch:
   enabled: true
   image:
     digest: "sha256:7d961ff222c267093b7b95fc2e397d31a06a42b6f3c42ee67fc5788417a274bf"  # docker.io/opensearchproject/opensearch:2.17.1 (linux/arm64)
+  javaOpts: "-Xms896m -Xmx896m"
+  resources:
+    requests: { cpu: 150m, memory: 1280Mi }
+    limits: { memory: 1792Mi }
   clients:
     - namespace: shp-apps
       podSelector: { app.kubernetes.io/name: ai }
@@ -47,6 +64,9 @@ ollama:
   enabled: true
   image:
     digest: "sha256:7a8dad8885de03cfcfce8fd15fe7c45128098152b4e811d4f32cee64e6208efa"  # docker.io/ollama/ollama:0.5.4 (linux/arm64)
+  resources:
+    requests: { cpu: 150m, memory: 1024Mi }
+    limits: { memory: 2304Mi }
   clients:
     - namespace: shp-apps
       podSelector: { app.kubernetes.io/name: ai }

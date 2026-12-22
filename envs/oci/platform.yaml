@@ -10,10 +10,10 @@ gateway:
   httpsRedirect: true       # GOP-21: once the hostname is set
   auditExportRoute: { enabled: true }
   apiRequestTimeout: "45s"  # covers AI fallback chains & cold bge-m3 embedding loads (default 15s causes 504)
-  # One Envoy proxy behind the k3s service load balancer (GOP-14). Controller and proxy together: 100m, 384Mi, 640Mi.
+  # One Envoy proxy behind the k3s service load balancer (GOP-14). Controller and proxy together: 100m, 544Mi, 896Mi.
   envoyProxy:
     enabled: true
     replicas: 1
     resources:
-      requests: { cpu: 60m, memory: 224Mi }
-      limits: { memory: 384Mi }
+      requests: { cpu: 60m, memory: 384Mi }
+      limits: { memory: 640Mi }
