@@ -43,6 +43,8 @@ Chart: `platform/charts/shp-backups` (namespace `data`). All CronJobs run in `Et
    kubectl -n data get cronjobs,jobs -l app.kubernetes.io/part-of=shp-backups
    ```
    Expected: enabled CronJobs show a `LAST SCHEDULE` within the last 60 minutes and `COMPLETIONS` `1/1`. If a job failed, inspect `kubectl -n data logs job/<job-name>`.
+
+   Alerts (`platform/observability/rules/backup-alerts.yaml`): `ShpBackupTooOld` fires when a backup CronJob has not succeeded for 3 hours, `ShpAuditCopyTooOld` after 1 hour, `ShpAuditCopyVerifyTooOld` after 26 hours. Finished Jobs are removed after 24 hours (`ttlSecondsAfterFinished`).
 3. Check the latest off-VM object in OCI Object Storage:
    ```bash
    aws --endpoint-url <s3-endpoint> s3 ls s3://<bucket>/hourly/<component>/ | tail -n 4

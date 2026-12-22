@@ -20,6 +20,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      ttlSecondsAfterFinished: 86400   # a recovered failure stops firing KubeJobFailed after 24 h
       backoffLimit: 0
       activeDeadlineSeconds: 540        # shorter than the 10 minutes between two schedules
       template:

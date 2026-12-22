@@ -39,7 +39,8 @@ print("  " + ("\n  ".join(sorted(set(bad))) if bad else "ok: " + ", ".join(sorte
 sys.exit(1 if bad else 0)
 PY
 
-echo "== 2. promtool check rules"
+echo "== 2. Rule names, then promtool check rules"
+python3 -I tools/check-rule-names.py platform/observability/rules/*.yaml platform/observability/dashboards/*.yaml
 promtool check rules "$OUT"/rules/*.yaml
 
 echo "== 3. promtool test rules"

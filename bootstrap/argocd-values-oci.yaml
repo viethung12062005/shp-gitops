@@ -30,11 +30,15 @@ configs:
     policy.default: role:readonly
 server:
   replicas: 1
+  metrics:
+    enabled: true             # Service argocd-server-metrics:8083, scraped by job argocd-server (OBS-03)
   service:
     type: ClusterIP
   resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
 controller:
   replicas: 1
+  metrics:
+    enabled: true             # Service argocd-application-controller-metrics:8082 (argocd_app_info)
   env:
     - name: GOMEMLIMIT
       value: 1700MiB

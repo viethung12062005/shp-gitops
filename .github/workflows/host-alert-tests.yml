@@ -1,4 +1,4 @@
-# promtool check and unit tests of the host, pod and telemetry alerts.
+# promtool check and unit tests of the alert and recording rules (tests/promtool/<rule file>_test.yaml).
 name: host-alert-tests
 on:
   pull_request:
@@ -27,8 +27,14 @@ jobs:
         run: |
           set -euo pipefail
           work=$(mktemp -d)
-          python3 -I -c 'import sys, yaml; yaml.safe_dump(yaml.safe_load(open(sys.argv[1]))["spec"], sys.stdout)' \
-            platform/observability/rules/host-alerts.yaml > "$work/rules.yaml"
-          cp tests/promtool/host-alerts_test.yaml "$work/test.yaml"
-          promtool check rules "$work/rules.yaml"
-          promtool test rules "$work/test.yaml"
+          python3 -I tools/check-rule-names.py platform/observability/rules/*.yaml platform/observability/dashboards/*.yaml
+          for rules in platform/observability/rules/*.yaml; do
+            stem=$(basename "$rules" .yaml); mkdir "$work/$stem"
+            python3 -I -c 'import sys, yaml; yaml.safe_dump(yaml.safe_load(open(sys.argv[1]))["spec"], sys.stdout, width=1000000)' \
+              "$rules" > "$work/$stem/rules.yaml"
+            promtool check rules "$work/$stem/rules.yaml"
+            if [ -f "tests/promtool/${stem}_test.yaml" ]; then
+              cp "tests/promtool/${stem}_test.yaml" "$work/$stem/test.yaml"
+              promtool test rules "$work/$stem/test.yaml"
+            fi
+          done

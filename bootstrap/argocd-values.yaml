@@ -15,9 +15,13 @@ configs:
   rbac:
     policy.default: role:readonly
 server:
+  metrics:
+    enabled: true   # Service argocd-server-metrics:8083, scraped by job argocd-server (OBS-03)
   service:
     type: ClusterIP
 controller:
+  metrics:
+    enabled: true   # Service argocd-application-controller-metrics:8082 (argocd_app_info)
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 1Gi } }
 repoServer:
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }

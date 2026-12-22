@@ -1,0 +1,48 @@
+# Unit tests for platform/observability/rules/red-slo.yaml. rules.yaml is the `spec` of that PrometheusRule.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: every booking failing fires the fast burn alert
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status="500"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: slo:p2_booking_success:error_ratio5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'slo:p2_booking_success:error_ratio5m{slo="p2-booking-success", slo_target="0.999"}'
+            value: 1
+      - expr: count(ALERTS{alertstate="firing", alertname="SLOP2BookingSuccessBurnRateFast"})
+        eval_time: 20m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+  - name: successful bookings do not fire and record a zero ratio
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status="201"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: slo:p2_booking_success:error_ratio5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'slo:p2_booking_success:error_ratio5m{slo="p2-booking-success", slo_target="0.999"}'
+            value: 0
+      - expr: ALERTS{alertstate="firing", alertname=~"SLOP2BookingSuccess.*"}
+        eval_time: 20m
+        exp_samples: []
+  - name: no traffic records no ratio and fires nothing
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Slot", method="GET", status="200"}'
+        values: '7x90'
+      - series: 'http_server_requests_seconds_bucket{namespace="shp-apps", service="scheduling", uri="/fhir/Slot", method="GET", status="200", le="0.3"}'
+        values: '7x90'
+    promql_expr_test:
+      - expr: '{__name__=~"slo:.+"}'
+        eval_time: 80m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 80m
+        exp_samples: []

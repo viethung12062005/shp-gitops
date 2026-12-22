@@ -246,7 +246,7 @@ prometheus:
       # Argo CD application controller and API server metrics (argocd_app_info) for OBS-03.
       - job_name: argocd-application-controller
         static_configs:
-          - targets: [argocd-metrics.argocd.svc:8082]
+          - targets: [argocd-application-controller-metrics.argocd.svc:8082]
       - job_name: argocd-server
         static_configs:
           - targets: [argocd-server-metrics.argocd.svc:8083]
