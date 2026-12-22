@@ -67,7 +67,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\", status=~\"5..\"}[30d]))\n  / clamp_min(sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[30d])), 1e-9)\n) / 0.001",
+                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\", status=~\"5..\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[30d])) > 0)\n) / 0.001",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -136,7 +136,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  1 - (\n    sum(rate(http_server_requests_seconds_bucket{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\", le=\"0.3\"}[30d]))\n    / clamp_min(sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\"}[30d])), 1e-9)\n  )\n) / 0.05",
+                "expr": "1 - (\n  1 - (\n    sum(rate(http_server_requests_seconds_bucket{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\", le=\"0.3\"}[30d]))\n    / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\"}[30d])) > 0)\n  )\n) / 0.05",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -205,7 +205,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  1 - (\n    sum(rate(http_server_requests_seconds_bucket{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", le=\"0.8\"}[30d]))\n    / clamp_min(sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])), 1e-9)\n  )\n) / 0.05",
+                "expr": "1 - (\n  1 - (\n    sum(rate(http_server_requests_seconds_bucket{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", le=\"0.8\"}[30d]))\n    / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])) > 0)\n  )\n) / 0.05",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -274,7 +274,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", status=~\"5..\"}[30d]))\n  / clamp_min(sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])), 1e-9)\n) / 0.001",
+                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", status=~\"5..\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])) > 0)\n) / 0.001",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -356,7 +356,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "(slo:availability:error_ratio1h / 0.001)\nor (slo:p1-find-slots:error_ratio1h / 0.05)\nor (slo:p2-book-appointment:error_ratio1h / 0.05)\nor (slo:p2-booking-success:error_ratio1h / 0.001)",
+                "expr": "(slo:availability:error_ratio1h / 0.001)\nor (slo:p1_find_slots:error_ratio1h / 0.05)\nor (slo:p2_book_appointment:error_ratio1h / 0.05)\nor (slo:p2_booking_success:error_ratio1h / 0.001)",
                 "legendFormat": "{{slo}}",
                 "range": true,
                 "refId": "A"
@@ -429,7 +429,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "(slo:availability:error_ratio5m)\nor (slo:p1-find-slots:error_ratio5m)\nor (slo:p2-book-appointment:error_ratio5m)\nor (slo:p2-booking-success:error_ratio5m)",
+                "expr": "(slo:availability:error_ratio5m)\nor (slo:p1_find_slots:error_ratio5m)\nor (slo:p2_book_appointment:error_ratio5m)\nor (slo:p2_booking_success:error_ratio5m)",
                 "legendFormat": "{{slo}}",
                 "range": true,
                 "refId": "A"

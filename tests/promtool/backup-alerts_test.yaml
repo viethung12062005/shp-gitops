@@ -1,0 +1,54 @@
+# Unit tests for platform/observability/rules/backup-alerts.yaml. rules.yaml is the `spec` of that PrometheusRule.
+# Test time starts at 0, so a last-successful time of 0 means "succeeded when the test began".
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a stale backup fires, a fresh one and a suspended one do not, a never-succeeded one does
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data", cronjob="backup-mongodb"}'
+        values: '0x240'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data", cronjob="backup-postgres-keycloak"}'
+        values: '0+60x240'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data", cronjob="backup-suspended"}'
+        values: '0x240'
+      - series: 'kube_cronjob_spec_suspend{namespace="data", cronjob="backup-suspended"}'
+        values: '1x240'
+      - series: 'kube_cronjob_created{namespace="data", cronjob="backup-never"}'
+        values: '0x240'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname="ShpBackupTooOld"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: count by (cronjob) (ALERTS{alertstate="firing", alertname="ShpBackupTooOld"})
+        eval_time: 200m
+        exp_samples:
+          - labels: '{cronjob="backup-mongodb"}'
+            value: 1
+          - labels: '{cronjob="backup-never"}'
+            value: 1
+      - expr: count by (cronjob) (ALERTS{alertstate="firing", alertname="ShpBackupCronJobSuspended"})
+        eval_time: 200m
+        exp_samples:
+          - labels: '{cronjob="backup-suspended"}'
+            value: 1
+  - name: stale audit copy and verification fire
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data", cronjob="audit-immutable-copy"}'
+        values: '0x1620'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data", cronjob="audit-immutable-verify"}'
+        values: '0x1620'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 90m
+        exp_samples:
+          - labels: '{alertname="ShpAuditCopyTooOld"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 27h
+        exp_samples:
+          - labels: '{alertname="ShpAuditCopyTooOld"}'
+            value: 1
+          - labels: '{alertname="ShpAuditCopyVerifyTooOld"}'
+            value: 1

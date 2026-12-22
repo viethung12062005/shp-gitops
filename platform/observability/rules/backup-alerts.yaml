@@ -1,0 +1,92 @@
+# Freshness of the data-namespace backup and audit-copy CronJobs (NFR-A4: RPO <= 1 h; GOP-18, GOP-19).
+# KubeJobFailed only says that one Job failed; these alerts say that no Job has succeeded for too long, whatever the reason
+# (failing, not scheduled, stuck). Source: kube-state-metrics.
+#
+# - Never succeeded: there is no last-successful-time series, so the age is counted from the CronJob's creation.
+# - Suspended: excluded from the age alerts (the stop is intended) and reported by ShpBackupCronJobSuspended after 1 h.
+#   After a resume the age alert can fire until the next successful run, which is correct: the copy is old.
+# - `max by (namespace, cronjob)` drops the kube-state-metrics pod labels, so a restart of it does not reset `for`.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shp-backup-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: smart-hospital-platform
+    prometheus: shp
+spec:
+  groups:
+    - name: shp-backup-freshness
+      interval: 1m
+      rules:
+        - alert: ShpBackupTooOld
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="data", cronjob=~"backup-.*"})
+                or max by (namespace, cronjob) (kube_cronjob_created{namespace="data", cronjob=~"backup-.*"})
+              ) > 3 * 3600
+            )
+            unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+          for: 10m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpBackupStale.md"
+            summary: "No successful run of {{ $labels.cronjob }} for more than 3 hours."
+            description: >-
+              The hourly backup has not succeeded for {{ $value | humanizeDuration }} (counted from creation if it never did).
+              Check the Jobs and pod logs in namespace {{ $labels.namespace }} (docs/backup-restore-oci.md).
+
+        - alert: ShpAuditCopyTooOld
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="data", cronjob="audit-immutable-copy"})
+                or max by (namespace, cronjob) (kube_cronjob_created{namespace="data", cronjob="audit-immutable-copy"})
+              ) > 3600
+            )
+            unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+          for: 10m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpBackupStale.md"
+            summary: "The immutable audit copy has not succeeded for more than 1 hour."
+            description: >-
+              {{ $labels.cronjob }} runs every 10 minutes and has not succeeded for {{ $value | humanizeDuration }}: new audit
+              records have no immutable copy yet (docs/audit-immutable-copy-oci.md).
+
+        - alert: ShpAuditCopyVerifyTooOld
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="data", cronjob="audit-immutable-verify"})
+                or max by (namespace, cronjob) (kube_cronjob_created{namespace="data", cronjob="audit-immutable-verify"})
+              ) > 26 * 3600
+            )
+            unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpBackupStale.md"
+            summary: "The immutable audit copy has not been verified for more than 26 hours."
+            description: >-
+              The daily {{ $labels.cronjob }} run has not succeeded for {{ $value | humanizeDuration }}
+              (docs/audit-immutable-copy-oci.md).
+
+        - alert: ShpBackupCronJobSuspended
+          expr: |
+            max by (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="data", cronjob=~"backup-.*|audit-immutable-.*"}) == 1
+          for: 1h
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpBackupStale.md"
+            summary: "CronJob {{ $labels.cronjob }} is suspended."
+            description: "No backup or audit copy runs while it is suspended. Resume it, or record why it stays suspended."
