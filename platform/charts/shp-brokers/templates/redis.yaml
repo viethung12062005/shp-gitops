@@ -55,7 +55,7 @@ spec:
           ports:
             - { name: redis, containerPort: 6379 }
           command: [redis-server]
-          args: ["--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "$(REDIS_PASSWORD)", "--save", "", "--appendonly", "no"]
+          args: ["--maxmemory", {{ .Values.redis.maxmemory | quote }}, "--maxmemory-policy", "allkeys-lru", "--requirepass", "$(REDIS_PASSWORD)", "--save", "", "--appendonly", "no"]
           env:
             - name: REDIS_PASSWORD
               valueFrom: { secretKeyRef: { name: redis, key: password } }

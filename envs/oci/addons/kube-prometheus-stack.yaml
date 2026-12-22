@@ -118,8 +118,8 @@ prometheus:
     # Scrape every ServiceMonitor (Loki, Tempo, collector), not only the ones of this Helm release.
     serviceMonitorSelectorNilUsesHelmValues: false
     resources:
-      requests: { cpu: 100m, memory: 768Mi }
-      limits: { memory: 896Mi }
+      requests: { cpu: 100m, memory: 1024Mi }
+      limits: { memory: 1536Mi }
     storageSpec:
       volumeClaimTemplate:
         spec:
