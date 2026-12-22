@@ -29,7 +29,7 @@ data:
           }
         ]
       },
-      "description": "No-show model monitoring: PSI drift, live AUC, model version and retraining signals (MLO-05, 16-mlops section 4-6, NFR-O3).",
+      "description": "No-show model monitoring: PSI drift, live AUC, sample counts, last-computed timestamps, model version and retraining signals (MLO-05, 16-mlops section 4-6, NFR-O3).",
       "editable": true,
       "fiscalYearStartMonth": 0,
       "graphTooltip": 1,
@@ -136,7 +136,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data"
+              "noValue": "No production model reported"
             },
             "overrides": []
           },
@@ -158,7 +158,7 @@ data:
           "id": 2,
           "type": "stat",
           "title": "Live AUC (14 days)",
-          "description": "Rolling AUC of production predictions against real outcomes. Empty until at least 500 labeled appointments exist. Alert: drop of more than 0.05 below the AUC at registration.",
+          "description": "Rolling AUC of production predictions against real outcomes. Empty until at least 500 labeled appointments with both classes exist. Alert: drop of more than 0.05 below the AUC at registration.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -203,7 +203,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data",
+              "noValue": "Not enough data (< 500 labels)",
               "decimals": 3
             },
             "overrides": []
@@ -225,8 +225,8 @@ data:
         {
           "id": 3,
           "type": "stat",
-          "title": "Score PSI",
-          "description": "PSI of the prediction score distribution against registration time. Alert above 0.2.",
+          "title": "Score PSI (7 days)",
+          "description": "PSI of the prediction score distribution against registration time. Only shown when a valid PSI calculation exists (shp_ml_drift_last_computed_timestamp_seconds > 0 or shp_ml_feature_psi present; requires >= 200 recent predictions). Alert above 0.2.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -244,7 +244,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(shp_ml_score_psi{service=\"ml\"})",
+              "expr": "max(shp_ml_score_psi{service=\"ml\"}) and (max(shp_ml_drift_last_computed_timestamp_seconds{service=\"ml\"} > 0) or count(shp_ml_feature_psi{service=\"ml\"}) > 0)",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -267,7 +267,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data",
+              "noValue": "Not enough data (< 200 predictions)",
               "decimals": 3
             },
             "overrides": []
@@ -290,7 +290,7 @@ data:
           "id": 4,
           "type": "stat",
           "title": "Features with PSI > 0.2",
-          "description": "Number of the main features (lead_time_days, prior_noshow, start_hour, channel) above PSI 0.2. Alert at 2 or more.",
+          "description": "Number of main features (lead_time_days, prior_noshow, start_hour, channel) above PSI 0.2. Shows 0 only when feature PSI was actually computed (>= 200 predictions); otherwise shows not enough data. Alert at 2 or more.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -308,7 +308,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "count(shp_ml_feature_psi{service=\"ml\"} > 0.2) or vector(0)",
+              "expr": "count(shp_ml_feature_psi{service=\"ml\"} > 0.2) or (0 * (count(shp_ml_feature_psi{service=\"ml\"}) > 0))",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -335,7 +335,235 @@ data:
                   }
                 ]
               },
-              "noValue": "no data"
+              "noValue": "Not enough data (< 200 predictions)"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto"
+          }
+        },
+        {
+          "id": 17,
+          "type": "stat",
+          "title": "Drift sample count (7d)",
+          "description": "Number of recent predictions in the 7-day PSI window (shp_ml_drift_sample_count, falling back to 7d prediction counter before ML metric rollout). Minimum 200 required for PSI.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "max(shp_ml_drift_sample_count{service=\"ml\"}) or round(sum(increase(shp_ml_predict_seconds_count{service=\"ml\"}[7d])))",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "orange",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 200
+                  }
+                ]
+              },
+              "noValue": "No predictions in 7d"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto"
+          }
+        },
+        {
+          "id": 18,
+          "type": "stat",
+          "title": "Drift last computed",
+          "description": "Timestamp of the last valid PSI calculation (shp_ml_drift_last_computed_timestamp_seconds). Empty until >= 200 recent predictions exist and the daily monitor completes.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 6,
+            "y": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "max(shp_ml_drift_last_computed_timestamp_seconds{service=\"ml\"} > 0) * 1000",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "dateTimeAsIso",
+              "noValue": "Not yet computed (< 200 predictions)"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto"
+          }
+        },
+        {
+          "id": 19,
+          "type": "stat",
+          "title": "Live AUC sample count (14d)",
+          "description": "Number of labeled predictions in the 14-day live AUC window (shp_ml_live_auc_sample_count). Minimum 500 labeled appointments with both classes required for AUC.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 12,
+            "y": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "max(shp_ml_live_auc_sample_count{service=\"ml\"})",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "orange",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 500
+                  }
+                ]
+              },
+              "noValue": "Not reported yet (< 500 labels or pre-rollout)"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto"
+          }
+        },
+        {
+          "id": 20,
+          "type": "stat",
+          "title": "Live AUC last computed",
+          "description": "Timestamp of the last valid live AUC calculation (shp_ml_live_auc_last_computed_timestamp_seconds). Empty until >= 500 labeled predictions exist and the daily monitor completes.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 18,
+            "y": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "max(shp_ml_live_auc_last_computed_timestamp_seconds{service=\"ml\"} > 0) * 1000",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "dateTimeAsIso",
+              "noValue": "Not yet computed (< 500 labels)"
             },
             "overrides": []
           },
@@ -362,7 +590,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 6
+            "y": 10
           },
           "panels": []
         },
@@ -370,7 +598,7 @@ data:
           "id": 5,
           "type": "timeseries",
           "title": "Feature PSI",
-          "description": "PSI per feature over the last 7 days against the training set, set by the daily monitor job (02:00 Vietnam time). The red line is the 0.2 alert threshold (16-mlops section 4).",
+          "description": "PSI per feature over the last 7 days against the training set, set by the daily monitor job (02:00 Vietnam time) once >= 200 predictions exist. The red line is the 0.2 alert threshold (16-mlops section 4).",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -379,7 +607,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 7
+            "y": 11
           },
           "targets": [
             {
@@ -397,6 +625,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "none",
+              "noValue": "Not enough data (< 200 predictions)",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -445,7 +674,7 @@ data:
           "id": 6,
           "type": "timeseries",
           "title": "Score PSI",
-          "description": "PSI of the prediction score distribution against registration time. The red line is the 0.2 alert threshold.",
+          "description": "PSI of the prediction score distribution against registration time. Only drawn when a valid PSI calculation exists (>= 200 recent predictions). The red line is the 0.2 alert threshold.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -454,7 +683,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 7
+            "y": 11
           },
           "targets": [
             {
@@ -463,7 +692,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(shp_ml_score_psi{service=\"ml\"})",
+              "expr": "max(shp_ml_score_psi{service=\"ml\"}) and (max(shp_ml_drift_last_computed_timestamp_seconds{service=\"ml\"} > 0) or count(shp_ml_feature_psi{service=\"ml\"}) > 0)",
               "legendFormat": "score PSI",
               "refId": "A",
               "range": true
@@ -472,6 +701,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "none",
+              "noValue": "Not enough data (< 200 predictions)",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -525,7 +755,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 15
+            "y": 19
           },
           "panels": []
         },
@@ -533,7 +763,7 @@ data:
           "id": 7,
           "type": "timeseries",
           "title": "Live AUC",
-          "description": "Rolling 14-day AUC over production predictions with known outcomes. Not drawn until at least 500 labels exist.",
+          "description": "Rolling 14-day AUC over production predictions with known outcomes. Not drawn until at least 500 labels with both classes exist.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -542,7 +772,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 16
+            "y": 20
           },
           "targets": [
             {
@@ -560,6 +790,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "none",
+              "noValue": "Not enough data (< 500 labels)",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -602,7 +833,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 16
+            "y": 20
           },
           "targets": [
             {
@@ -620,6 +851,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "none",
+              "noValue": "No monitor decisions recorded",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -658,7 +890,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 24
+            "y": 28
           },
           "panels": []
         },
@@ -675,7 +907,7 @@ data:
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 25
+            "y": 29
           },
           "targets": [
             {
@@ -750,7 +982,7 @@ data:
             "h": 5,
             "w": 8,
             "x": 0,
-            "y": 32
+            "y": 36
           },
           "targets": [
             {
@@ -759,7 +991,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "count(count by (model_version) (max_over_time(shp_ml_model_info{service=\"ml\", role=\"production\"}[$__range]))) or vector(0)",
+              "expr": "count(count by (model_version) (max_over_time(shp_ml_model_info{service=\"ml\", role=\"production\"}[$__range])))",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -778,7 +1010,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data"
+              "noValue": "No production model in range"
             },
             "overrides": []
           },
@@ -800,7 +1032,7 @@ data:
           "id": 11,
           "type": "stat",
           "title": "Drift alert raised in range",
-          "description": "1 when the monitor raised a drift or AUC-drop decision at any time in the selected range.",
+          "description": "1 when the monitor raised a drift or AUC-drop decision at any time in the selected range; empty when no drift/AUC evaluation series was reported.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -809,7 +1041,7 @@ data:
             "h": 5,
             "w": 8,
             "x": 8,
-            "y": 32
+            "y": 36
           },
           "targets": [
             {
@@ -818,7 +1050,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(max_over_time(shp_ml_drift_alert{service=\"ml\", kind=~\"drift|auc-drop\"}[$__range])) or vector(0)",
+              "expr": "max(max_over_time(shp_ml_drift_alert{service=\"ml\", kind=~\"drift|auc-drop\"}[$__range]))",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -841,7 +1073,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data"
+              "noValue": "No drift/AUC evaluation in range"
             },
             "overrides": []
           },
@@ -863,7 +1095,7 @@ data:
           "id": 12,
           "type": "stat",
           "title": "Automatic retraining blocked",
-          "description": "1 when the safety limit stopped automatic retraining and an operator must decide.",
+          "description": "1 when the safety limit stopped automatic retraining and an operator must decide; empty when no needs-human decision series has been emitted.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -872,7 +1104,7 @@ data:
             "h": 5,
             "w": 8,
             "x": 16,
-            "y": 32
+            "y": 36
           },
           "targets": [
             {
@@ -881,7 +1113,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(shp_ml_drift_alert{service=\"ml\", kind=\"needs-human\"}) or vector(0)",
+              "expr": "max(shp_ml_drift_alert{service=\"ml\", kind=\"needs-human\"})",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -904,7 +1136,7 @@ data:
                   }
                 ]
               },
-              "noValue": "no data"
+              "noValue": "Not triggered (no needs-human series)"
             },
             "overrides": []
           },
@@ -931,15 +1163,15 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 37
+            "y": 41
           },
           "panels": []
         },
         {
           "id": 13,
           "type": "timeseries",
-          "title": "Predict latency p95",
-          "description": "p95 of shp_ml_predict_seconds per model version. Target: 100 ms (16-mlops section 3).",
+          "title": "Predict latency p95 (rolling $rate_interval)",
+          "description": "p95 of shp_ml_predict_seconds per model version over a rolling $rate_interval window. Target: 100 ms (16-mlops section 3).",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -948,7 +1180,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 38
+            "y": 42
           },
           "targets": [
             {
@@ -966,6 +1198,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "s",
+              "noValue": "No predictions in window",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -1013,8 +1246,8 @@ data:
         {
           "id": 14,
           "type": "timeseries",
-          "title": "Prediction error rate",
-          "description": "Failed predictions per scored appointment, per model version.",
+          "title": "Prediction error rate (rolling $rate_interval)",
+          "description": "Failed predictions per scored appointment, per model version, over a rolling $rate_interval window. Empty when no predictions occurred in the window.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -1023,7 +1256,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 38
+            "y": 42
           },
           "targets": [
             {
@@ -1032,7 +1265,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval])) / clamp_min(sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])), 1e-9)",
+              "expr": "(sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval])) or (0 * (sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])) > 0))) / (sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])) > 0)",
               "legendFormat": "{{model_version}}",
               "refId": "A",
               "range": true
@@ -1041,6 +1274,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "percentunit",
+              "noValue": "No predictions in window",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -1072,8 +1306,8 @@ data:
         {
           "id": 15,
           "type": "timeseries",
-          "title": "High-risk share",
-          "description": "Share of predictions flagged high-risk, per model version (the canary compares it with the old version, 16-mlops section 6).",
+          "title": "High-risk share (rolling $rate_interval)",
+          "description": "Share of predictions flagged high-risk, per model version, over a rolling $rate_interval window (the canary compares it with the old version, 16-mlops section 6). Empty when no predictions occurred in the window.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -1082,7 +1316,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 46
+            "y": 50
           },
           "targets": [
             {
@@ -1091,7 +1325,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (model_version) (rate(shp_ml_high_risk_total{service=\"ml\", high_risk=\"true\"}[$rate_interval])) / clamp_min(sum by (model_version) (rate(shp_ml_high_risk_total{service=\"ml\"}[$rate_interval])), 1e-9)",
+              "expr": "(sum by (model_version) (rate(shp_ml_high_risk_total{service=\"ml\", high_risk=\"true\"}[$rate_interval])) or (0 * (sum by (model_version) (rate(shp_ml_high_risk_total{service=\"ml\"}[$rate_interval])) > 0))) / (sum by (model_version) (rate(shp_ml_high_risk_total{service=\"ml\"}[$rate_interval])) > 0)",
               "legendFormat": "{{model_version}}",
               "refId": "A",
               "range": true
@@ -1100,6 +1334,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "percentunit",
+              "noValue": "No predictions in window",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -1132,8 +1367,8 @@ data:
         {
           "id": 16,
           "type": "timeseries",
-          "title": "Predictions per second",
-          "description": "Scoring rate per model version.",
+          "title": "Predictions per second (rolling $rate_interval)",
+          "description": "Scoring rate per model version over a rolling $rate_interval window.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -1142,7 +1377,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 46
+            "y": 50
           },
           "targets": [
             {

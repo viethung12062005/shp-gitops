@@ -28,7 +28,7 @@ data:
             }
           ]
         },
-        "description": "RED metrics (rate, errors, duration p50/p95/p99) for every SHP service, by the Prometheus `service` label (OBS-01, NFR-O2).",
+        "description": "RED metrics (rate, errors, duration p50/p95/p99) for every SHP service, by the Prometheus `service` label (OBS-01, NFR-O2). All panels evaluate a rolling $rate_interval window; legend Mean on quantile panels is the mean of rolling-window percentiles, not the whole-period percentile.",
         "editable": true,
         "fiscalYearStartMonth": 0,
         "graphTooltip": 1,
@@ -38,7 +38,7 @@ data:
           {
             "id": 100,
             "type": "row",
-            "title": "Rate (requests per second)",
+            "title": "Rate (requests per second, rolling $rate_interval window)",
             "collapsed": false,
             "gridPos": {
               "h": 1,
@@ -51,14 +51,14 @@ data:
           {
             "id": 1,
             "type": "timeseries",
-            "title": "Request rate by service",
-            "description": "RED rate: requests per second per service. Probe, metrics and info endpoints are excluded.",
+            "title": "Request rate by service (rolling $rate_interval)",
+            "description": "RED rate: requests per second per service over a rolling $rate_interval window. Probe, metrics and info endpoints are excluded.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
+              "h": 10,
               "w": 24,
               "x": 0,
               "y": 1
@@ -110,30 +110,30 @@ data:
           {
             "id": 101,
             "type": "row",
-            "title": "Errors",
+            "title": "Errors (rolling $rate_interval window)",
             "collapsed": false,
             "gridPos": {
               "h": 1,
               "w": 24,
               "x": 0,
-              "y": 9
+              "y": 11
             },
             "panels": []
           },
           {
             "id": 2,
             "type": "timeseries",
-            "title": "5xx responses per second by service",
-            "description": "Server errors (HTTP 5xx) per second, by service.",
+            "title": "5xx responses per second by service (rolling $rate_interval)",
+            "description": "Server errors (HTTP 5xx) per second, by service, over a rolling $rate_interval window.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
+              "h": 10,
               "w": 12,
               "x": 0,
-              "y": 10
+              "y": 12
             },
             "targets": [
               {
@@ -182,17 +182,17 @@ data:
           {
             "id": 3,
             "type": "timeseries",
-            "title": "Error ratio by service",
-            "description": "Share of responses that are 5xx. The NFR-A1 availability SLO allows 0.1% (0.001).",
+            "title": "5xx error ratio by service (rolling $rate_interval)",
+            "description": "Share of responses that are HTTP 5xx over a rolling $rate_interval window. Zero-filled per service only when request rate > 0 (omitted when idle). NFR-A1 availability SLO allows 0.1% (0.001).",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
+              "h": 10,
               "w": 12,
               "x": 12,
-              "y": 10
+              "y": 12
             },
             "targets": [
               {
@@ -201,7 +201,7 @@ data:
                   "uid": "${DS_PROMETHEUS}"
                 },
                 "editorMode": "code",
-                "expr": "sum by (service) (rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", status=~\"5..\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval]))\n/ clamp_min(sum by (service) (rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval])), 1e-9)",
+                "expr": "(\n  sum by (service) (rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", status=~\"5..\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval]))\n  or\n  (0 * (sum by (service) (rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval])) > 0))\n)\n/ (sum by (service) (rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval])) > 0)",
                 "legendFormat": "{{service}}",
                 "range": true,
                 "refId": "A"
@@ -241,30 +241,30 @@ data:
           {
             "id": 102,
             "type": "row",
-            "title": "Duration",
+            "title": "Duration (rolling $rate_interval window; legend Mean is mean of window quantiles, not whole-period quantile)",
             "collapsed": false,
             "gridPos": {
               "h": 1,
               "w": 24,
               "x": 0,
-              "y": 18
+              "y": 22
             },
             "panels": []
           },
           {
             "id": 4,
             "type": "timeseries",
-            "title": "p50 latency by service",
-            "description": "Median (p50) request duration by service.",
+            "title": "p50 latency by service (rolling $rate_interval)",
+            "description": "Median (p50) request duration over a rolling $rate_interval window. Legend Mean is the mean of window quantiles, not the whole-period quantile.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
-              "w": 8,
+              "h": 10,
+              "w": 12,
               "x": 0,
-              "y": 19
+              "y": 23
             },
             "targets": [
               {
@@ -313,17 +313,17 @@ data:
           {
             "id": 5,
             "type": "timeseries",
-            "title": "p95 latency by service",
-            "description": "95th percentile request duration. NFR-P1 targets <= 0.3 s for GET /fhir/Slot; NFR-P2 <= 0.8 s for POST /fhir/Appointment/$book.",
+            "title": "p95 latency by service (rolling $rate_interval)",
+            "description": "95th percentile request duration over a rolling $rate_interval window (read beside Request count; classic histogram caps at 30 s when p95 falls in +Inf; legend Mean is the mean of window quantiles). NFR-P1 <= 0.3 s for GET /fhir/Slot; NFR-P2 <= 0.8 s for POST /fhir/Appointment/$book.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
-              "w": 8,
-              "x": 8,
-              "y": 19
+              "h": 10,
+              "w": 12,
+              "x": 12,
+              "y": 23
             },
             "targets": [
               {
@@ -372,17 +372,17 @@ data:
           {
             "id": 6,
             "type": "timeseries",
-            "title": "p99 latency by service",
-            "description": "99th percentile request duration by service.",
+            "title": "p99 latency by service (rolling $rate_interval)",
+            "description": "99th percentile request duration over a rolling $rate_interval window (read beside Request count; classic histogram caps at 30 s when p99 falls in +Inf; legend Mean is the mean of window quantiles).",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 8,
-              "w": 8,
-              "x": 16,
-              "y": 19
+              "h": 10,
+              "w": 12,
+              "x": 0,
+              "y": 33
             },
             "targets": [
               {
@@ -400,6 +400,66 @@ data:
             "fieldConfig": {
               "defaults": {
                 "unit": "s",
+                "custom": {
+                  "drawStyle": "line",
+                  "lineWidth": 1,
+                  "fillOpacity": 8,
+                  "showPoints": "never",
+                  "spanNulls": false,
+                  "axisPlacement": "auto"
+                }
+              },
+              "overrides": []
+            },
+            "options": {
+              "legend": {
+                "displayMode": "table",
+                "placement": "bottom",
+                "showLegend": true,
+                "calcs": [
+                  "mean",
+                  "max",
+                  "lastNotNull"
+                ]
+              },
+              "tooltip": {
+                "mode": "multi",
+                "sort": "desc"
+              }
+            }
+          },
+          {
+            "id": 7,
+            "type": "timeseries",
+            "title": "Request count by service (rolling $rate_interval)",
+            "description": "Histogram observation count per service in each rolling $rate_interval window. Read alongside p95 and p99 to assess sample size.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 10,
+              "w": 12,
+              "x": 12,
+              "y": 33
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "editorMode": "code",
+                "expr": "sum by (service) (increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"$service\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[$rate_interval]))",
+                "legendFormat": "{{service}}",
+                "range": true,
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
                 "custom": {
                   "drawStyle": "line",
                   "lineWidth": 1,

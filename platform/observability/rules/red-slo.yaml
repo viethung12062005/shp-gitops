@@ -29,27 +29,27 @@ spec:
       rules:
         - record: slo:availability:error_ratio5m
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5.."}[5m])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5..|408"}[5m])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info"}[5m])) > 0)
           labels: {slo: availability, slo_target: "0.999"}
         - record: slo:availability:error_ratio30m
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5.."}[30m])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5..|408"}[30m])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info"}[30m])) > 0)
           labels: {slo: availability, slo_target: "0.999"}
         - record: slo:availability:error_ratio1h
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5.."}[1h])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5..|408"}[1h])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info"}[1h])) > 0)
           labels: {slo: availability, slo_target: "0.999"}
         - record: slo:availability:error_ratio6h
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5.."}[6h])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5..|408"}[6h])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info"}[6h])) > 0)
           labels: {slo: availability, slo_target: "0.999"}
         - record: slo:availability:error_ratio3d
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5.."}[3d])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info", status=~"5..|408"}[3d])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service=~"scheduling|clinical", uri!~"/health.*|/prometheus|/metrics|/info"}[3d])) > 0)
           labels: {slo: availability, slo_target: "0.999"}
         - record: slo:p1_find_slots:error_ratio5m
@@ -124,27 +124,27 @@ spec:
           labels: {slo: p2-book-appointment, slo_target: "0.95"}
         - record: slo:p2_booking_success:error_ratio5m
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5.."}[5m])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5..|408"}[5m])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST"}[5m])) > 0)
           labels: {slo: p2-booking-success, slo_target: "0.999"}
         - record: slo:p2_booking_success:error_ratio30m
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5.."}[30m])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5..|408"}[30m])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST"}[30m])) > 0)
           labels: {slo: p2-booking-success, slo_target: "0.999"}
         - record: slo:p2_booking_success:error_ratio1h
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5.."}[1h])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5..|408"}[1h])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST"}[1h])) > 0)
           labels: {slo: p2-booking-success, slo_target: "0.999"}
         - record: slo:p2_booking_success:error_ratio6h
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5.."}[6h])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5..|408"}[6h])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST"}[6h])) > 0)
           labels: {slo: p2-booking-success, slo_target: "0.999"}
         - record: slo:p2_booking_success:error_ratio3d
           expr: |
-            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5.."}[3d])) or vector(0))
+            (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST", status=~"5..|408"}[3d])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{namespace="shp-apps", service="scheduling", uri="/fhir/Appointment/$book", method="POST"}[3d])) > 0)
           labels: {slo: p2-booking-success, slo_target: "0.999"}
     - name: shp-slo-burn-rate

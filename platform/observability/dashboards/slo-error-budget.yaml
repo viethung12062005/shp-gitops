@@ -27,7 +27,7 @@ data:
             }
           ]
         },
-        "description": "SLI/SLO and error-budget dashboard for NFR-A1, NFR-P1 and NFR-P2 (OBS-02, NFR-O2).",
+        "description": "SLI/SLO and error-budget dashboard for NFR-A1, NFR-P1 and NFR-P2 (OBS-02, NFR-O2). 30d panels evaluate only the observed history when Prometheus retention or cluster age is under 30 days.",
         "editable": true,
         "graphTooltip": 1,
         "id": null,
@@ -36,7 +36,7 @@ data:
           {
             "id": 100,
             "type": "row",
-            "title": "Error budget remaining (rolling 30 days)",
+            "title": "Error budget remaining (up to 30d; limited to observed history)",
             "collapsed": false,
             "gridPos": {
               "h": 1,
@@ -49,14 +49,14 @@ data:
           {
             "id": 1,
             "type": "stat",
-            "title": "NFR-A1 availability: budget remaining",
-            "description": "99.9% availability SLO for the booking and records API. 0% means the monthly error budget is exhausted.",
+            "title": "NFR-A1 availability: budget remaining (observed <= 30d)",
+            "description": "99.9% availability SLO (non-5xx/408) for scheduling + clinical over up to 30d (evaluates available observed history when shorter than 30d). 0% means the error budget is exhausted; shows no data when there is no traffic.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 6,
+              "h": 5,
               "w": 6,
               "x": 0,
               "y": 1
@@ -67,7 +67,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\", status=~\"5..\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[30d])) > 0)\n) / 0.001",
+                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\", status=~\"5..|408\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[30d])) > 0)\n) / 0.001",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -80,6 +80,7 @@ data:
                 "min": -1,
                 "max": 1,
                 "decimals": 1,
+                "noValue": "no data",
                 "thresholds": {
                   "mode": "absolute",
                   "steps": [
@@ -118,14 +119,14 @@ data:
           {
             "id": 2,
             "type": "stat",
-            "title": "NFR-P1 find slots: latency budget remaining",
-            "description": "95% of GET /fhir/Slot requests must finish under 300 ms (p95 <= 300 ms).",
+            "title": "NFR-P1 find slots: latency budget remaining (observed <= 30d)",
+            "description": "95% of GET /fhir/Slot requests must finish under 300 ms over up to 30d (evaluates available observed history when shorter than 30d). Shows no data when there is no traffic.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 6,
+              "h": 5,
               "w": 6,
               "x": 6,
               "y": 1
@@ -149,6 +150,7 @@ data:
                 "min": -1,
                 "max": 1,
                 "decimals": 1,
+                "noValue": "no data",
                 "thresholds": {
                   "mode": "absolute",
                   "steps": [
@@ -187,14 +189,14 @@ data:
           {
             "id": 3,
             "type": "stat",
-            "title": "NFR-P2 booking: latency budget remaining",
-            "description": "95% of POST /fhir/Appointment/$book requests must finish under 800 ms (p95 <= 800 ms).",
+            "title": "NFR-P2 booking: latency budget remaining (observed <= 30d)",
+            "description": "95% of POST /fhir/Appointment/$book requests must finish under 800 ms over up to 30d (evaluates available observed history when shorter than 30d). Shows no data when there is no traffic.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 6,
+              "h": 5,
               "w": 6,
               "x": 12,
               "y": 1
@@ -218,6 +220,7 @@ data:
                 "min": -1,
                 "max": 1,
                 "decimals": 1,
+                "noValue": "no data",
                 "thresholds": {
                   "mode": "absolute",
                   "steps": [
@@ -256,14 +259,14 @@ data:
           {
             "id": 4,
             "type": "stat",
-            "title": "NFR-P2 booking: success budget remaining",
-            "description": "5xx rate for POST /fhir/Appointment/$book must stay below 0.1%.",
+            "title": "NFR-P2 booking: success budget remaining (observed <= 30d)",
+            "description": "Server error (HTTP 5xx or 408 timeout) rate for POST /fhir/Appointment/$book must stay below 0.1% over up to 30d (evaluates available observed history when shorter than 30d). Shows 100% when there is traffic and no 5xx/408, and no data when there is no traffic.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
             },
             "gridPos": {
-              "h": 6,
+              "h": 5,
               "w": 6,
               "x": 18,
               "y": 1
@@ -274,7 +277,7 @@ data:
                   "type": "prometheus",
                   "uid": "${DS_PROMETHEUS}"
                 },
-                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", status=~\"5..\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])) > 0)\n) / 0.001",
+                "expr": "1 - (\n  (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\", status=~\"5..|408\"}[30d])) or vector(0))\n  / (sum(rate(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d])) > 0)\n) / 0.001",
                 "instant": true,
                 "range": false,
                 "refId": "A",
@@ -287,6 +290,7 @@ data:
                 "min": -1,
                 "max": 1,
                 "decimals": 1,
+                "noValue": "no data",
                 "thresholds": {
                   "mode": "absolute",
                   "steps": [
@@ -323,23 +327,227 @@ data:
             }
           },
           {
+            "id": 11,
+            "type": "stat",
+            "title": "NFR-A1 availability: observed requests (<= 30d)",
+            "description": "Total scheduling + clinical requests observed in the up-to-30d window used to compute the NFR-A1 availability budget.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 3,
+              "w": 6,
+              "x": 0,
+              "y": 6
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[30d]))",
+                "instant": true,
+                "range": false,
+                "refId": "A",
+                "legendFormat": "requests"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
+                "noValue": "no data"
+              },
+              "overrides": []
+            },
+            "options": {
+              "reduceOptions": {
+                "calcs": [
+                  "lastNotNull"
+                ],
+                "fields": "",
+                "values": false
+              },
+              "orientation": "auto",
+              "textMode": "value",
+              "colorMode": "value",
+              "graphMode": "none",
+              "justifyMode": "auto"
+            }
+          },
+          {
+            "id": 12,
+            "type": "stat",
+            "title": "NFR-P1 find slots: observed requests (<= 30d)",
+            "description": "Total GET /fhir/Slot requests observed in the up-to-30d window used to compute the NFR-P1 latency budget.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 3,
+              "w": 6,
+              "x": 6,
+              "y": 6
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\"}[30d]))",
+                "instant": true,
+                "range": false,
+                "refId": "A",
+                "legendFormat": "requests"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
+                "noValue": "no data"
+              },
+              "overrides": []
+            },
+            "options": {
+              "reduceOptions": {
+                "calcs": [
+                  "lastNotNull"
+                ],
+                "fields": "",
+                "values": false
+              },
+              "orientation": "auto",
+              "textMode": "value",
+              "colorMode": "value",
+              "graphMode": "none",
+              "justifyMode": "auto"
+            }
+          },
+          {
+            "id": 13,
+            "type": "stat",
+            "title": "NFR-P2 booking latency: observed requests (<= 30d)",
+            "description": "Total POST /fhir/Appointment/$book requests observed in the up-to-30d window used to compute the NFR-P2 latency budget.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 3,
+              "w": 6,
+              "x": 12,
+              "y": 6
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d]))",
+                "instant": true,
+                "range": false,
+                "refId": "A",
+                "legendFormat": "requests"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
+                "noValue": "no data"
+              },
+              "overrides": []
+            },
+            "options": {
+              "reduceOptions": {
+                "calcs": [
+                  "lastNotNull"
+                ],
+                "fields": "",
+                "values": false
+              },
+              "orientation": "auto",
+              "textMode": "value",
+              "colorMode": "value",
+              "graphMode": "none",
+              "justifyMode": "auto"
+            }
+          },
+          {
+            "id": 14,
+            "type": "stat",
+            "title": "NFR-P2 booking success: observed requests (<= 30d)",
+            "description": "Total POST /fhir/Appointment/$book requests observed in the up-to-30d window used to compute the NFR-P2 booking success budget.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 3,
+              "w": 6,
+              "x": 18,
+              "y": 6
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[30d]))",
+                "instant": true,
+                "range": false,
+                "refId": "A",
+                "legendFormat": "requests"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
+                "noValue": "no data"
+              },
+              "overrides": []
+            },
+            "options": {
+              "reduceOptions": {
+                "calcs": [
+                  "lastNotNull"
+                ],
+                "fields": "",
+                "values": false
+              },
+              "orientation": "auto",
+              "textMode": "value",
+              "colorMode": "value",
+              "graphMode": "none",
+              "justifyMode": "auto"
+            }
+          },
+          {
             "id": 101,
             "type": "row",
-            "title": "Burn rate",
+            "title": "Burn rate and SLO violation ratio",
             "collapsed": false,
             "gridPos": {
               "h": 1,
               "w": 24,
               "x": 0,
-              "y": 7
+              "y": 9
             },
             "panels": []
           },
           {
             "id": 5,
             "type": "timeseries",
-            "title": "Burn rate by SLO (1h window)",
-            "description": "Burn rate = observed bad-request ratio / error budget. The pages fire above 14.4x (1h) and 6x (6h).",
+            "title": "Burn rate by SLO (1h rolling window)",
+            "description": "Burn rate = observed SLO violation ratio / error budget over a rolling 1h window. Pages fire above 14.4x (1h) and 6x (6h).",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
@@ -348,7 +556,7 @@ data:
               "h": 8,
               "w": 12,
               "x": 0,
-              "y": 8
+              "y": 10
             },
             "targets": [
               {
@@ -395,7 +603,7 @@ data:
             "options": {
               "legend": {
                 "displayMode": "table",
-                "placement": "right",
+                "placement": "bottom",
                 "showLegend": true,
                 "calcs": [
                   "lastNotNull",
@@ -411,8 +619,8 @@ data:
           {
             "id": 6,
             "type": "timeseries",
-            "title": "Bad-request ratio by SLO (5m window)",
-            "description": "Bad-request ratio per SLO over 5 minutes. Targets: 0.001 for availability/success, 0.05 for latency.",
+            "title": "SLO violation ratio by SLO (5m rolling window)",
+            "description": "Share of requests violating each SLO over a rolling 5m window (server errors 5xx/408 for availability/booking-success, or slow requests for latency — not HTTP 400). Targets: 0.1% for availability/success, 5% for latency.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"
@@ -421,7 +629,7 @@ data:
               "h": 8,
               "w": 12,
               "x": 12,
-              "y": 8
+              "y": 10
             },
             "targets": [
               {
@@ -451,7 +659,84 @@ data:
             "options": {
               "legend": {
                 "displayMode": "table",
-                "placement": "right",
+                "placement": "bottom",
+                "showLegend": true,
+                "calcs": [
+                  "lastNotNull",
+                  "max"
+                ]
+              },
+              "tooltip": {
+                "mode": "multi",
+                "sort": "desc"
+              }
+            }
+          },
+          {
+            "id": 15,
+            "type": "timeseries",
+            "title": "Request count by SLO (5m rolling window)",
+            "description": "Observed request count per SLO in each rolling 5m window so burn-rate and SLO violation spikes can be read alongside traffic volume.",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${DS_PROMETHEUS}"
+            },
+            "gridPos": {
+              "h": 7,
+              "w": 24,
+              "x": 0,
+              "y": 18
+            },
+            "targets": [
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=~\"scheduling|clinical\", uri!~\"/health.*|/prometheus|/metrics|/info\"}[5m]))",
+                "legendFormat": "availability",
+                "range": true,
+                "refId": "A"
+              },
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Slot\", method=\"GET\"}[5m]))",
+                "legendFormat": "p1-find-slots",
+                "range": true,
+                "refId": "B"
+              },
+              {
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${DS_PROMETHEUS}"
+                },
+                "expr": "sum(increase(http_server_requests_seconds_count{namespace=\"shp-apps\", service=\"scheduling\", uri=\"/fhir/Appointment/$book\", method=\"POST\"}[5m]))",
+                "legendFormat": "p2-booking",
+                "range": true,
+                "refId": "C"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "decimals": 0,
+                "custom": {
+                  "drawStyle": "line",
+                  "lineWidth": 2,
+                  "fillOpacity": 8,
+                  "showPoints": "never",
+                  "spanNulls": false
+                }
+              },
+              "overrides": []
+            },
+            "options": {
+              "legend": {
+                "displayMode": "table",
+                "placement": "bottom",
                 "showLegend": true,
                 "calcs": [
                   "lastNotNull",
@@ -472,11 +757,11 @@ data:
               "h": 8,
               "w": 24,
               "x": 0,
-              "y": 16
+              "y": 25
             },
             "options": {
               "mode": "markdown",
-              "content": "| SLO | Target | Error budget |\n|---|---|---|\n| NFR-A1 availability (scheduling + clinical) | 99.9% | 0.1% |\n| NFR-P1 find free slots (GET /fhir/Slot) | 95% under 300 ms | 5% |\n| NFR-P2 book an appointment (POST /fhir/Appointment/$book) | 95% under 800 ms | 5% |\n| NFR-P2 book an appointment | 5xx < 0.1% | 0.1% |\n\nMulti-window burn-rate alerts (PrometheusRule `shp-slo-rules`):\n\n- **Fast** (critical/page): 1h and 5m burn rate > 14.4x.\n- **Slow** (warning/ticket): 6h and 30m burn rate > 6x.\n- **Ticket**: 3d and 6h burn rate > 1x.\n\nTargets: `docs/02-requirements/non-functional-requirements.md` (NFR-A1, P1, P2)."
+              "content": "| SLO | Target | Error budget |\n|---|---|---|\n| NFR-A1 availability (scheduling + clinical) | 99.9% (non-5xx/408) | 0.1% |\n| NFR-P1 find free slots (GET /fhir/Slot) | 95% under 300 ms | 5% |\n| NFR-P2 book an appointment (POST /fhir/Appointment/$book) | 95% under 800 ms | 5% |\n| NFR-P2 book an appointment | 5xx/408 < 0.1% | 0.1% |\n\nNote: `[30d]` queries evaluate only the observed history available in Prometheus when cluster age or retention is shorter than 30 days. Read each budget alongside its observed request count.\n\nMulti-window burn-rate alerts (PrometheusRule `shp-slo-rules`):\n\n- **Fast** (critical/page): 1h and 5m burn rate > 14.4x.\n- **Slow** (warning/ticket): 6h and 30m burn rate > 6x.\n- **Ticket**: 3d and 6h burn rate > 1x.\n\nTargets: `docs/02-requirements/non-functional-requirements.md` (NFR-A1, P1, P2)."
             }
           }
         ],
