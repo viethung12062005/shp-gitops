@@ -183,7 +183,7 @@ data:
             "id": 3,
             "type": "timeseries",
             "title": "5xx error ratio by service (rolling $rate_interval)",
-            "description": "Share of responses that are HTTP 5xx over a rolling $rate_interval window. Zero-filled per service only when request rate > 0 (omitted when idle). NFR-A1 availability SLO allows 0.1% (0.001).",
+            "description": "Share of responses that are HTTP 5xx over a rolling $rate_interval window. Zero-filled per service only when request rate > 0 (omitted when idle). NFR-A1 availability SLO allows 0.1% (0.001) and also counts HTTP 408 timeouts on the SLO dashboard.",
             "datasource": {
               "type": "prometheus",
               "uid": "${DS_PROMETHEUS}"

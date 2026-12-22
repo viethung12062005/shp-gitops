@@ -86,15 +86,15 @@ data:
                   "steps": [
                     {
                       "color": "red",
-                      "value": 0.0
+                      "value": null
                     },
                     {
                       "color": "orange",
-                      "value": 0.1
+                      "value": 0.0001
                     },
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0.1
                     }
                   ]
                 }
@@ -156,15 +156,15 @@ data:
                   "steps": [
                     {
                       "color": "red",
-                      "value": 0.0
+                      "value": null
                     },
                     {
                       "color": "orange",
-                      "value": 0.1
+                      "value": 0.0001
                     },
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0.1
                     }
                   ]
                 }
@@ -226,15 +226,15 @@ data:
                   "steps": [
                     {
                       "color": "red",
-                      "value": 0.0
+                      "value": null
                     },
                     {
                       "color": "orange",
-                      "value": 0.1
+                      "value": 0.0001
                     },
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0.1
                     }
                   ]
                 }
@@ -296,15 +296,15 @@ data:
                   "steps": [
                     {
                       "color": "red",
-                      "value": 0.0
+                      "value": null
                     },
                     {
                       "color": "orange",
-                      "value": 0.1
+                      "value": 0.0001
                     },
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0.1
                     }
                   ]
                 }

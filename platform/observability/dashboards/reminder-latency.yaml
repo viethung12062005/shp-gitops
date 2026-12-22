@@ -1,4 +1,6 @@
-# NTF-13 / NFR-P8 dashboard. Copy to platform/observability/dashboards/reminder-latency.yaml in shp-gitops.
+# Appointment reminder send latency (NTF-13, NFR-P8): on-time ratio, p50/p95/p99, late and failed reminders.
+# Metric names come from the notification service (smart-hospital-platform). Import this JSON into Azure Managed Grafana
+# (IAC-06) or let a Grafana with the dashboard sidecar pick up the ConfigMap label `grafana_dashboard: "1"`.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -37,8 +39,8 @@ data:
         {
           "id": 1,
           "type": "stat",
-          "title": "Reminders sent within 5 minutes (email, 24h)",
-          "description": "NFR-P8: at least 99% of appointment reminders (t-24h, t-6h-risk, t-2h) sent via email within 5 minutes. Terminal failures count as misses. Displays Insufficient observations when no email reminders were sent or failed.",
+          "title": "Reminders within 5m SLA (24h)",
+          "description": "NFR-P8: at least 99% of appointment reminders (t-24h, t-6h-risk, t-2h) delivered within 5 minutes. Uses shp_notification_reminder_sla_total (outcome=met / outcome=~met|missed), counting late sends, terminal failures, and reminders that never reached the sender (expired, undeliverable, overdue) once each.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -55,7 +57,7 @@ data:
                 "type": "prometheus",
                 "uid": "${DS_PROMETHEUS}"
               },
-              "expr": "(sum(increase(shp_notification_send_latency_seconds_bucket{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", channel=\"email\", le=~\"300(\\\\.0)?\"}[24h])) or vector(0))\n/\n(((sum(increase(shp_notification_send_latency_seconds_count{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", channel=\"email\"}[24h])) or vector(0)) + (sum(increase(shp_notification_send_failed_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", channel=\"email\"}[24h])) or vector(0))) > 0)",
+              "expr": "(sum(increase(shp_notification_reminder_sla_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", outcome=\"met\"}[24h])) or vector(0))\n/\n(sum(increase(shp_notification_reminder_sla_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", outcome=~\"met|missed\"}[24h])) > 0)",
               "legendFormat": "on time",
               "refId": "A",
               "instant": true,
@@ -68,7 +70,7 @@ data:
               "decimals": 2,
               "min": 0,
               "max": 1,
-              "noValue": "Insufficient observations",
+              "noValue": "Insufficient observations (or SLA metric not exported)",
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
@@ -103,8 +105,8 @@ data:
         {
           "id": 4,
           "type": "stat",
-          "title": "Reminder volume: due, sent, missed, failed (email, 24h)",
-          "description": "24h counts: due reminders (shp_notification_reminder_sla_total), accepted email sends, SLA misses (outcome=missed), and terminal email failures.",
+          "title": "Reminder volume: due, sent, missed, failed (24h)",
+          "description": "24h counts: due and missed are channel-agnostic NFR-P8 SLA totals from shp_notification_reminder_sla_total{kind=~\"t-.*\", outcome=~\"met|missed\"}; sent and failed are email-channel totals from ReminderSender.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -121,8 +123,8 @@ data:
                 "type": "prometheus",
                 "uid": "${DS_PROMETHEUS}"
               },
-              "expr": "sum(increase(shp_notification_reminder_sla_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\"}[24h]))",
-              "legendFormat": "due",
+              "expr": "sum(increase(shp_notification_reminder_sla_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", outcome=~\"met|missed\"}[24h]))",
+              "legendFormat": "due (SLA)",
               "refId": "A",
               "instant": true,
               "range": false
@@ -133,7 +135,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "expr": "sum(increase(shp_notification_send_latency_seconds_count{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", channel=\"email\"}[24h]))",
-              "legendFormat": "sent",
+              "legendFormat": "sent (email)",
               "refId": "B",
               "instant": true,
               "range": false
@@ -144,7 +146,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "expr": "sum(increase(shp_notification_reminder_sla_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", outcome=\"missed\"}[24h]))",
-              "legendFormat": "missed",
+              "legendFormat": "missed (SLA)",
               "refId": "C",
               "instant": true,
               "range": false
@@ -155,7 +157,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "expr": "sum(increase(shp_notification_send_failed_total{service=\"notification\", namespace=\"shp-apps\", kind=~\"t-.*\", channel=\"email\"}[24h]))",
-              "legendFormat": "failed",
+              "legendFormat": "failed (email)",
               "refId": "D",
               "instant": true,
               "range": false
@@ -165,9 +167,34 @@ data:
             "defaults": {
               "unit": "short",
               "decimals": 0,
-              "noValue": "No data"
+              "noValue": "No data (metric not exported)"
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": "No data (SLA metric not exported)"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "C"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": "No data (SLA metric not exported)"
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "reduceOptions": {
@@ -276,8 +303,8 @@ data:
         {
           "id": 3,
           "type": "timeseries",
-          "title": "Late, missed and failed reminders (email, 1h)",
-          "description": "Email reminders sent later than 5 minutes, SLA misses (shp_notification_reminder_sla_total{outcome=\"missed\"}), and dead-lettered email reminders.",
+          "title": "Late, missed and failed reminders (1h)",
+          "description": "Email reminders sent later than 5 minutes, channel-agnostic SLA misses from shp_notification_reminder_sla_total{kind=~\"t-.*\", outcome=\"missed\"} (includes late sends, terminal failures, expired, undeliverable, and overdue reminders), and dead-lettered email reminders.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"

@@ -308,7 +308,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "count(shp_ml_feature_psi{service=\"ml\"} > 0.2) or (0 * (count(shp_ml_feature_psi{service=\"ml\"}) > 0))",
+              "expr": "count(max by (feature) (shp_ml_feature_psi{service=\"ml\"}) > 0.2) or (0 * (count(max by (feature) (shp_ml_feature_psi{service=\"ml\"})) > 0))",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -357,7 +357,7 @@ data:
           "id": 17,
           "type": "stat",
           "title": "Drift sample count (7d)",
-          "description": "Number of recent predictions in the 7-day PSI window (shp_ml_drift_sample_count, falling back to 7d prediction counter before ML metric rollout). Minimum 200 required for PSI.",
+          "description": "Number of recent predictions in the 7-day PSI window (shp_ml_drift_sample_count). Minimum 200 required for PSI.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -375,7 +375,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(shp_ml_drift_sample_count{service=\"ml\"}) or round(sum(increase(shp_ml_predict_seconds_count{service=\"ml\"}[7d])))",
+              "expr": "max(shp_ml_drift_sample_count{service=\"ml\"})",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -399,7 +399,7 @@ data:
                   }
                 ]
               },
-              "noValue": "No predictions in 7d"
+              "noValue": "Not reported yet (pre-rollout)"
             },
             "overrides": []
           },
@@ -823,8 +823,8 @@ data:
         {
           "id": 8,
           "type": "timeseries",
-          "title": "Monitor decisions (1 = raised)",
-          "description": "shp_ml_drift_alert by kind: drift, auc-drop (the service's own decisions) and needs-human (the 2-retrainings-per-14-days limit was reached).",
+          "title": "Monitor alerts raised (1 = active)",
+          "description": "Plots shp_ml_drift_alert by kind (drift, auc-drop, needs-human) when an alert is raised (= 1). Omitted while 0 so pre-evaluation defaults do not look like verified healthy runs; check sample counts and last-computed panels above.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -842,7 +842,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max by (kind) (shp_ml_drift_alert{service=\"ml\"})",
+              "expr": "max by (kind) (shp_ml_drift_alert{service=\"ml\"}) > 0",
               "legendFormat": "{{kind}}",
               "refId": "A",
               "range": true
@@ -851,7 +851,7 @@ data:
           "fieldConfig": {
             "defaults": {
               "unit": "none",
-              "noValue": "No monitor decisions recorded",
+              "noValue": "No alerts raised (or not yet evaluated)",
               "custom": {
                 "drawStyle": "line",
                 "lineWidth": 1,
@@ -1031,8 +1031,8 @@ data:
         {
           "id": 11,
           "type": "stat",
-          "title": "Drift alert raised in range",
-          "description": "1 when the monitor raised a drift or AUC-drop decision at any time in the selected range; empty when no drift/AUC evaluation series was reported.",
+          "title": "Drift or AUC alert raised in range",
+          "description": "Shows 1 (red) when the monitor raised a drift or AUC-drop alert at any time in the selected range. Empty when no alert was raised or when drift/AUC has not yet been evaluated (check sample counts and last-computed panels above).",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -1050,7 +1050,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max(max_over_time(shp_ml_drift_alert{service=\"ml\", kind=~\"drift|auc-drop\"}[$__range]))",
+              "expr": "max(max_over_time(shp_ml_drift_alert{service=\"ml\", kind=~\"drift|auc-drop\"}[$__range])) > 0",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -1073,7 +1073,7 @@ data:
                   }
                 ]
               },
-              "noValue": "No drift/AUC evaluation in range"
+              "noValue": "No alert raised (or not yet evaluated)"
             },
             "overrides": []
           },
@@ -1247,7 +1247,7 @@ data:
           "id": 14,
           "type": "timeseries",
           "title": "Prediction error rate (rolling $rate_interval)",
-          "description": "Failed predictions per scored appointment, per model version, over a rolling $rate_interval window. Empty when no predictions occurred in the window.",
+          "description": "Share of prediction attempts that failed (errors / (errors + successes)), per model version, over a rolling $rate_interval window. Shows 100% during a full-failure outage and empty when no predictions occurred in the window.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -1265,7 +1265,7 @@ data:
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "(sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval])) or (0 * (sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])) > 0))) / (sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])) > 0)",
+              "expr": "sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval])) / ((sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval])) + (sum by (model_version) (rate(shp_ml_predict_seconds_count{service=\"ml\"}[$rate_interval])) or (0 * sum by (model_version) (rate(shp_ml_predict_errors_total{service=\"ml\"}[$rate_interval]))))) > 0)",
               "legendFormat": "{{model_version}}",
               "refId": "A",
               "range": true
