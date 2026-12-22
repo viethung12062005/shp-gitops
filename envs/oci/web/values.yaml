@@ -2,7 +2,7 @@
 nameOverride: web
 image:
   repository: ghcr.io/viethung12062005/shp-web
-  digest: "sha256:9abd2a6db30b230ae7c5c75f41bc5018286252c3938ee7f76f51383b812f53cb"
+  digest: "sha256:22428cd16f68a8d96bcc115f5672b41cd6062d4ac98a8fb8388857e19f17c553"
 env:
   OTEL_SERVICE_NAME: web
 probes:
