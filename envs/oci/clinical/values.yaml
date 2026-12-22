@@ -2,7 +2,7 @@
 nameOverride: clinical
 image:
   repository: ghcr.io/viethung12062005/shp-clinical
-  digest: "sha256:c24165fd4f48710d92558a6a0426adfbf4447de1f63371a341655aa3072828a6"
+  digest: "sha256:6ef6e6a0bb0127b3480156e20a72983123a981a4f6d16dc5c5c6a5bc1e05cd80"
 env:
   OTEL_SERVICE_NAME: clinical
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
