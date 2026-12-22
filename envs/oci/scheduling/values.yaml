@@ -5,14 +5,16 @@ image:
   digest: "sha256:25d45f9c272baf679fe041076d996bcca381b117fcc4bc5a13560faddb96198c"
 env:
   OTEL_SERVICE_NAME: scheduling
+  # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
+  JAVA_TOOL_OPTIONS: "-Xmx640m"
   OIDC_AUDIENCE: svc-scheduling
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql-scheduling.data.svc.cluster.local:5432/scheduling
   SPRING_DATASOURCE_USERNAME: scheduling
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
-  requests: {cpu: 150m, memory: 512Mi}
-  limits: {memory: 640Mi}
+  requests: {cpu: 150m, memory: 768Mi}
+  limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
   - {name: SPRING_DATASOURCE_PASSWORD, secretName: shp-scheduling-db, key: db-password}

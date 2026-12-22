@@ -5,6 +5,8 @@ image:
   digest: "sha256:423e5b4330ef49883d7ab490fc84cee66aa3499d440fd34f2515000520c8e2a5"
 env:
   OTEL_SERVICE_NAME: gateway
+  # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
+  JAVA_TOOL_OPTIONS: "-Xmx640m"
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
   SHP_UPSTREAM_SCHEDULING: http://scheduling
@@ -19,8 +21,8 @@ httpRoute:
   parentRefs: [{name: shp-gateway}]
   pathPrefixes: [/fhir, /api]
 resources:
-  requests: {cpu: 100m, memory: 384Mi}
-  limits: {memory: 768Mi}
+  requests: {cpu: 100m, memory: 768Mi}
+  limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
   - {name: SPRING_DATA_REDIS_PASSWORD, secretName: shp-redis, key: redis-password}

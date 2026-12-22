@@ -5,6 +5,8 @@ image:
   digest: "sha256:3c586f41a20ff8b18f2499bfb686b474fcacebc80dadb9be47f2f6ec10e38d0c"
 env:
   OTEL_SERVICE_NAME: document
+  # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
+  JAVA_TOOL_OPTIONS: "-Xmx448m"
   OIDC_AUDIENCE: svc-document
   SHP_BLOB_PROVIDER: s3
   SHP_BLOB_SAME_ORIGIN_PROXY: "true"
@@ -15,8 +17,8 @@ env:
   SHP_BLOB_QUARANTINE_CONTAINER: shp-quarantine # private bucket
   SHP_BLOB_KB_CONTAINER: shp-kb # private bucket
 resources:
-  requests: {cpu: 50m, memory: 384Mi}
-  limits: {memory: 512Mi}
+  requests: {cpu: 50m, memory: 576Mi}
+  limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
   - {name: SPRING_MONGODB_URI, secretName: shp-document-db, key: mongodb-uri}
