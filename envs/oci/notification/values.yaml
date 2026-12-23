@@ -16,6 +16,19 @@ env:
   SHP_OTP_EMAIL_FROM: "viethung12062005@gmail.com"
   SHP_NOTIFICATION_CHANNEL_EMAIL_MODE: "real"
   SHP_NOTIFICATION_CHANNEL_EMAIL_FROM: "viethung12062005@gmail.com"
+  # Outside the local and test profiles the service refuses to start with a simulated channel.
+  # No profile is set on purpose: the guard only compares with local/test, so "prod" would change nothing.
+  SHP_NOTIFICATION_ENABLED_CHANNELS: "email"
+  SHP_SMTP_CONNECT_TIMEOUT_MS: "5000"
+  SHP_SMTP_READ_TIMEOUT_MS: "15000"
+  SHP_SMTP_WRITE_TIMEOUT_MS: "15000"
+  # Appointment reminders. The upstream mail account has its own daily limit: never run a volume test through it.
+  # Off for the first rollout: old queued events must drain and be cleaned up before the first real send.
+  SHP_REMINDER_DISPATCH_ENABLED: "false"
+  SHP_REMINDER_MANAGE_BASE_URL: "https://161-118-219-146.sslip.io/appointments"
+  SHP_REMINDER_CONCURRENCY: "4"
+  SHP_REMINDER_MAX_SENDS_PER_SECOND: "2.0"
+  SHP_REMINDER_SHUTDOWN_TIMEOUT: "PT20S"
 resources:
   requests: {cpu: 50m, memory: 576Mi}
   limits: {memory: 768Mi}

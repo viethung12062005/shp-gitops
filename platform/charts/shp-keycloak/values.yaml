@@ -135,6 +135,7 @@ otp:
   notificationBaseUrl: ""
   tokenUrl: ""
   clientId: svc-keycloak
+  enabledChannels: email    # comma-separated list for the one-time code provider (email, phone)
   secretName: keycloak-otp-client
   secretKey: client-secret
 
