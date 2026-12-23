@@ -10,6 +10,10 @@ env:
   OIDC_AUDIENCE: svc-audit
   SHP_AUDIT_BLOB_CREATE_CONTAINER: "true"
   SHP_AUDIT_SINK_LOKI_URL: "http://loki.observability.svc.cluster.local:3100"
+  # Patient access log: one-time backfill of older entries. Keep off for the first rollout; switch it on in a later
+  # commit, after the new audit version runs. A finished run id is not repeated.
+  SHP_PATIENT_ACCESS_LOG_BACKFILL_ENABLED: "false"
+  SHP_PATIENT_ACCESS_LOG_BACKFILL_RUN_ID: "initial"
 resources:
   requests: {cpu: 50m, memory: 576Mi}
   limits: {memory: 768Mi}
