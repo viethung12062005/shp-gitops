@@ -4,6 +4,8 @@ image:
   repository: ghcr.io/viethung12062005/shp-clinical
   digest: "sha256:6ef6e6a0bb0127b3480156e20a72983123a981a4f6d16dc5c5c6a5bc1e05cd80"
 env:
+  # Email is the only notification and one-time code channel.
+  SHP_NOTIFICATION_ENABLED_CHANNELS: "email"
   OTEL_SERVICE_NAME: clinical
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
   JAVA_TOOL_OPTIONS: "-Xmx640m"

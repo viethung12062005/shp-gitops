@@ -52,6 +52,7 @@ otp:
   notificationBaseUrl: http://notification.shp-apps.svc.cluster.local
   tokenUrl: http://keycloak.shp-iam.svc.cluster.local:8080/idp/realms/shp/protocol/openid-connect/token
   clientId: svc-keycloak
+  enabledChannels: email    # the only one-time code channel
   secretName: keycloak-otp-client
   secretKey: client-secret
 

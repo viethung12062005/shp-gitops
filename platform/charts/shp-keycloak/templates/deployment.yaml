@@ -100,6 +100,7 @@ spec:
             - { name: KC_SPI_SHP_OTP_NOTIFICATION_BASE_URL, value: {{ required "otp.notificationBaseUrl is required" .Values.otp.notificationBaseUrl | quote }} }
             - { name: KC_SPI_SHP_OTP_NOTIFICATION_TOKEN_URL, value: {{ required "otp.tokenUrl is required" .Values.otp.tokenUrl | quote }} }
             - { name: KC_SPI_SHP_OTP_NOTIFICATION_CLIENT_ID, value: {{ .Values.otp.clientId | quote }} }
+            - { name: KC_SPI_SHP_OTP_NOTIFICATION_ENABLED_CHANNELS, value: {{ .Values.otp.enabledChannels | quote }} }
             - name: KC_SPI_SHP_OTP_NOTIFICATION_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: {{ .Values.otp.secretName | quote }}, key: {{ .Values.otp.secretKey | quote }} } }
             {{- end }}
