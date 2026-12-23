@@ -23,8 +23,8 @@ env:
   SHP_SMTP_READ_TIMEOUT_MS: "15000"
   SHP_SMTP_WRITE_TIMEOUT_MS: "15000"
   # Appointment reminders. The upstream mail account has its own daily limit: never run a volume test through it.
-  # Off for the first rollout: old queued events must drain and be cleaned up before the first real send.
-  SHP_REMINDER_DISPATCH_ENABLED: "false"
+  # On since 2026-12-24: old reminders were cancelled; the 166 left are past due and expire unsent on the first cycle.
+  SHP_REMINDER_DISPATCH_ENABLED: "true"
   SHP_REMINDER_MANAGE_BASE_URL: "https://161-118-219-146.sslip.io/appointments"
   SHP_REMINDER_CONCURRENCY: "4"
   SHP_REMINDER_MAX_SENDS_PER_SECOND: "2.0"
