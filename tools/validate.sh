@@ -1331,7 +1331,7 @@ try:
         hash_4_second = compute_hash(hash_4_genesis, 4)
 
         fake_aws_src = r'''#!/usr/bin/env python3
-import fcntl, json, os, sys
+import configparser, fcntl, json, os, sys
 
 with open(os.environ["FAKE_AWS_MANIFEST"], encoding="utf-8") as mf:
     manifest = json.load(mf)
@@ -1371,6 +1371,29 @@ if rest[0] == "s3" and rest[1] == "cp":
         sys.exit(2)
     key = uri.split("/", 3)[3]
     spec = manifest[key]
+    mode = spec.get("mode", "valid")
+    if mode == "valid":
+        aws_cfg_path = os.environ.get("AWS_CONFIG_FILE") or ""
+        if not aws_cfg_path or not os.path.isfile(aws_cfg_path):
+            sys.stderr.write("missing private AWS_CONFIG_FILE for bounded streaming download\n")
+            sys.exit(2)
+        if (os.stat(aws_cfg_path).st_mode & 0o077) != 0:
+            sys.stderr.write("AWS_CONFIG_FILE must have private 0600 permissions\n")
+            sys.exit(2)
+        cfg = configparser.ConfigParser()
+        cfg.read(aws_cfg_path, encoding="utf-8")
+        s3_block = cfg.get("default", "s3", fallback="")
+        s3_opts = {}
+        for ln in s3_block.splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                s3_opts[k.strip()] = v.strip()
+        if (s3_opts.get("max_concurrent_requests") != "1"
+                or s3_opts.get("multipart_chunksize") != "1MB"
+                or s3_opts.get("multipart_threshold") != "10GB"
+                or "max_queue_size" in s3_opts):
+            sys.stderr.write(f"unexpected AWS s3 transfer config: {s3_opts}\n")
+            sys.exit(2)
     state_file = os.environ.get("FAKE_AWS_CONCURRENCY_FILE")
     def bump(delta):
         if not state_file:
@@ -1400,7 +1423,6 @@ if rest[0] == "s3" and rest[1] == "cp":
         base_rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": ""}).encode() + b"\n"
         rec_64k = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * (65536 - len(base_rec))}).encode() + b"\n"
         chunk_16 = rec_64k * 16
-        mode = spec.get("mode", "valid")
         try:
             out.write(hdr)
             if mode == "overlong_line":
@@ -1426,6 +1448,14 @@ if rest[0] == "s3" and rest[1] == "cp":
             sys.exit(1)
         if mode == "fail_after_valid_stderr":
             sys.stderr.write("download failed: simulated stream error\n")
+            sys.stderr.flush()
+            sys.exit(0)
+        if mode == "fail_after_valid_stderr_blanks":
+            sys.stderr.write("   \t\n")
+            sys.stderr.flush()
+            sys.exit(0)
+        if mode == "fail_after_valid_stderr_padded":
+            sys.stderr.write((" " * 4096) + "download failed: past stderr cap\n")
             sys.stderr.flush()
             sys.exit(0)
         sys.exit(0)
@@ -1478,6 +1508,8 @@ sys.exit(2)
                     json.dump(manifest, mf)
                 conc_path = os.path.join(work_dir, "conc.txt") if track_concurrency else ""
                 env = dict(os.environ)
+                env.pop("AWS_CONFIG_FILE", None)
+                env.pop("AWS_PROFILE", None)
                 env.update({
                     "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                     "TMPDIR": tmp_watch,
@@ -1540,10 +1572,10 @@ sys.exit(2)
         })
         if rc != 0:
             bad.append(f"valid 5,000x64KiB batch failed (rc={rc}): {err.strip()}")
-        if pf != 0 or pb != 0:
-            bad.append(f"single 5,000x64KiB verify wrote to /tmp (files={pf}, bytes={pb})")
+        if pf > 1 or pb > 4096:
+            bad.append(f"single 5,000x64KiB verify wrote object data to /tmp (files={pf}, bytes={pb})")
 
-        # 2) Four 5,000 x 64 KiB batches at once stay under 1 GiB memory limit with no object body in /tmp.
+        # 2) Four 5,000 x 64 KiB batches at once stay under 600 MiB memory bound with no object body in /tmp.
         quad_manifest = {
             f"v1/2026/01/01/00/quad{i}-1.ndjson": {
                 "prevBatch": None, "prevHash": "0" * 64, "count": 5000,
@@ -1554,12 +1586,12 @@ sys.exit(2)
         rc, _, err, pf, pb, prss, pconc = run_script_scenario(quad_manifest, track_concurrency=True)
         if rc != 0:
             bad.append(f"4x 5,000x64KiB concurrent verify failed (rc={rc}): {err.strip()}")
-        if pf != 0 or pb != 0:
-            bad.append(f"4x 5,000x64KiB verify wrote to /tmp (files={pf}, bytes={pb})")
-        if prss >= 1024 * 1024 * 1024:
-            bad.append(f"4x 5,000x64KiB verify exceeded 1 GiB RSS limit (peak_rss={prss})")
-        if pconc < 1 or pconc > 4:
-            bad.append(f"4x 5,000x64KiB verify concurrency out of bounds (peak={pconc})")
+        if pf > 1 or pb > 4096:
+            bad.append(f"4x 5,000x64KiB verify wrote object data to /tmp (files={pf}, bytes={pb})")
+        if prss >= 600 * 1024 * 1024:
+            bad.append(f"4x 5,000x64KiB verify exceeded 600 MiB RSS limit (peak_rss={prss})")
+        if pconc != 4:
+            bad.append(f"4x 5,000x64KiB verify expected peak concurrency 4, got {pconc}")
 
         # 3) Wrong declared sizes in listing and HEAD change nothing.
         k1 = "v1/2026/01/01/00/wrongsz-1.ndjson"
@@ -1584,10 +1616,12 @@ sys.exit(2)
             if rc != 1:
                 bad.append(f"{label} did not exit 1 (rc={rc})")
 
-        # 5) aws failure after valid lines fails (both non-zero exit and stderr output).
+        # 5) aws failure after valid lines fails (non-zero exit, stderr text, whitespace-only stderr, and truncated stderr).
         for label, mode in (
             ("aws non-zero after valid lines", "fail_after_valid_rc"),
             ("aws stderr after valid lines", "fail_after_valid_stderr"),
+            ("aws blank stderr after valid lines", "fail_after_valid_stderr_blanks"),
+            ("aws padded stderr past cap after valid lines", "fail_after_valid_stderr_padded"),
         ):
             rc, _, _, _, _, _, _ = run_script_scenario({
                 "v1/2026/01/01/00/failaws-1.ndjson": {
@@ -1607,6 +1641,71 @@ sys.exit(2)
             bad.append(f"over-long line did not exit 1 (rc={rc})")
         if prss_ol >= 256 * 1024 * 1024:
             bad.append(f"over-long line caused high memory usage (peak_rss={prss_ol})")
+
+        # 7) Child process is terminated and reaped even when the stderr reader thread fails to start.
+        from unittest.mock import patch as _patch
+        spawned = {}
+        def fake_open_stream(*args, **kwargs):
+            p = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            spawned["proc"] = p
+            return p
+        class FailingThread:
+            def __init__(self, *args, **kwargs):
+                pass
+            def start(self):
+                raise RuntimeError("can't start new thread")
+            def join(self, timeout=None):
+                pass
+            def is_alive(self):
+                return False
+        try:
+            with _patch.dict(namespace, {
+                "s3_head_metadata": lambda *a, **kw: {"batchhash": "0" * 64},
+                "s3_open_stream": fake_open_stream,
+            }), _patch.object(namespace["threading"], "Thread", FailingThread):
+                try:
+                    namespace["s3_verify_batch"]("http://fake-s3.local", "shp-audit", "v1/2026/01/01/00/reap-1.ndjson")
+                except RuntimeError:
+                    pass
+                else:
+                    bad.append("s3_verify_batch did not propagate thread start failure")
+            proc = spawned.get("proc")
+            if proc is None:
+                bad.append("thread-start-failure test did not spawn child process")
+            else:
+                if proc.returncode is None:
+                    bad.append("s3_verify_batch did not reap child when stderr thread failed to start")
+                try:
+                    os.kill(proc.pid, 0)
+                    bad.append("s3_verify_batch left child process alive after stderr thread start failure")
+                except ProcessLookupError:
+                    pass
+        finally:
+            proc = spawned.get("proc")
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+        # 8) 128 KiB line limit applies only to full-bucket verification, preserving copy job validate() behavior.
+        big_body = json.dumps({"event": 1, "detail": "x" * 160000}).encode("utf-8") + b"\n"
+        big_hdr = json.dumps({"type": "batch-header", "prevBatch": None, "prevHash": "0" * 64, "count": 1}).encode("utf-8") + b"\n"
+        big_meta = {"batchhash": hashlib.sha256(("0" * 64).encode("utf-8") + big_body).hexdigest()}
+        big_bytes = big_hdr + big_body
+        big_key = "v1/2026/01/01/00/bigline-1.ndjson"
+        try:
+            namespace["validate"](big_bytes, big_meta)
+        except Exception as err_big:
+            bad.append(f"copy validate() must still accept >128 KiB lines (got {err_big})")
+        try:
+            namespace["verify_full_bucket"]({big_key: (big_bytes, big_meta)}, {big_key: (big_bytes, big_meta)}.__getitem__)
+        except RuntimeError:
+            pass
+        else:
+            bad.append("verify_full_bucket must reject >128 KiB lines")
 
         elapsed = time.monotonic() - t_start
         if elapsed >= 60.0:
