@@ -2,7 +2,7 @@
 nameOverride: ai
 image:
   repository: ghcr.io/viethung12062005/shp-ai
-  digest: "sha256:2997509aa94bbc2f54c9db4f52187ecbe129b3448f288e3a73dd00a5aa828751"
+  digest: "sha256:30ac254b7e83a60175019417a4c4d4f8fb099868e867bbc6be206a811be836c5"
 env:
   SHP_ENV: prod
   OTEL_SERVICE_NAME: ai
