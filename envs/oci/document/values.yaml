@@ -16,6 +16,9 @@ env:
   SHP_BLOB_DOCUMENTS_CONTAINER: shp-documents # private bucket
   SHP_BLOB_QUARANTINE_CONTAINER: shp-quarantine # private bucket
   SHP_BLOB_KB_CONTAINER: shp-kb # private bucket
+  # Stopgap: sign document links with a random key of this process instead of SHP_BLOB_CONTENT_LINK_KEY from OCI Vault.
+  # Safe only with replicaCount 1; a restart invalidates links that live 5 minutes. Remove it when the Vault key exists.
+  SHP_BLOB_CONTENT_LINK_EPHEMERAL: "true"
 resources:
   requests: {cpu: 50m, memory: 576Mi}
   limits: {memory: 768Mi}
