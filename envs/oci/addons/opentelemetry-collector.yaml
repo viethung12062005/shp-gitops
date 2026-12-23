@@ -42,6 +42,16 @@ config:
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
     batch: {}
+    # Drop only known probe and scrape paths, including legacy HTTP semantic conventions.
+    filter/probes:
+      error_mode: ignore
+      traces:
+        span:
+          - 'IsMatch(span.attributes["url.path"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?$")'
+          - 'IsMatch(span.attributes["http.target"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(span.attributes["http.route"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?$")'
+          - 'IsMatch(span.attributes["http.url"], "^https?://[^/]+/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(span.attributes["url.full"], "^https?://[^/]+/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
     # 1. Drop attributes with a sensitive key. 2. Mask patterns (the same as the services' PiiMaskingConverter, without
     # UUIDs and dates, which would destroy record ids and timestamps in the log line).
     transform/redact:
@@ -77,7 +87,7 @@ config:
     pipelines:
       traces:
         receivers: [otlp]
-        processors: [memory_limiter, transform/redact, batch]
+        processors: [memory_limiter, filter/probes, transform/redact, batch]
         exporters: [otlp/tempo]
       metrics:
         receivers: [otlp]

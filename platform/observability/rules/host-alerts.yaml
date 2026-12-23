@@ -93,3 +93,14 @@ spec:
           annotations:
             summary: "Telemetry target {{ $labels.job }} is down."
             runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpTelemetryTargetDown.md"
+
+        - alert: ShpTempoSpanExportFailed
+          expr: |
+            sum(increase({__name__=~"otelcol_exporter_send_failed_spans(_total)?", exporter="otlp_grpc/tempo"}[5m])) > 0
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Collector failed to export spans to Tempo."
+            description: "Inspect collector retry errors, Tempo readiness and storage capacity."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpTelemetryTargetDown.md"

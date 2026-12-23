@@ -16,11 +16,21 @@ config:
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
     batch: {}
+    # Drop only known probe and scrape paths, including legacy HTTP semantic conventions.
+    filter/probes:
+      error_mode: ignore
+      traces:
+        span:
+          - 'IsMatch(span.attributes["url.path"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?$")'
+          - 'IsMatch(span.attributes["http.target"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(span.attributes["http.route"], "^/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?$")'
+          - 'IsMatch(span.attributes["http.url"], "^https?://[^/]+/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(span.attributes["url.full"], "^https?://[^/]+/(actuator/)?(health(/(live|ready|liveness|readiness))?|healthz|livez|readyz|prometheus|metrics)/?([?].*)?$")'
   exporters:
     azuremonitor:
       connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
   service:
     pipelines:
-      traces: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }
+      traces: { receivers: [otlp], processors: [memory_limiter, filter/probes, batch], exporters: [azuremonitor] }
       metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }
       logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }

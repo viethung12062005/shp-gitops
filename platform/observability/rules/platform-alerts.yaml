@@ -121,3 +121,24 @@ spec:
             description: >-
               The cluster has drifted from main for project {{ $labels.project }}. Check whether a sync
               failed (resource error) or self-heal is disabled for this application.
+
+    - name: shp-break-glass
+      interval: 30s
+      rules:
+        # Clinical BreakGlassController.start returns 201 only after the session is persisted.
+        # Micrometer creates the tagged counter lazily; also detect a first positive scrape.
+        - alert: ShpBreakGlassGranted
+          expr: |
+            sum(
+              increase(http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"}[5m]) > 0
+              or
+              (http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"} > 0
+                unless http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"} offset 5m)
+            ) > 0
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Emergency access granted in clinical service."
+            description: "Review the break-glass audit record with the DPO."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/03-architecture/detailed-design/11-api-notification-audit-ml.md#a5-get-apiv1auditbreak-glass"

@@ -59,3 +59,31 @@ tests:
             value: 1
           - labels: '{alertname="ShpTelemetryTargetDown"}'
             value: 1
+  - name: Tempo down and failed span exports fire
+    interval: 1m
+    input_series:
+      - series: 'up{job="tempo",instance="t"}'
+        values: '0x10'
+      - series: 'otelcol_exporter_send_failed_spans_total{exporter="otlp_grpc/tempo"}'
+        values: '0+1x10'
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{alertname="ShpTelemetryTargetDown"}'
+            value: 1
+          - labels: '{alertname="ShpTempoSpanExportFailed"}'
+            value: 1
+  - name: healthy Tempo and successful exports are quiet
+    interval: 1m
+    input_series:
+      - series: 'up{job="tempo",instance="t"}'
+        values: '1x10'
+      - series: 'otelcol_exporter_send_failed_spans_total{exporter="otlp_grpc/tempo"}'
+        values: '0x10'
+      - series: 'otelcol_exporter_sent_spans_total{exporter="otlp_grpc/tempo"}'
+        values: '0+10x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 10m
+        exp_samples: []
