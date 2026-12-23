@@ -16,6 +16,8 @@
   ],
   "defaultLocale": "vi",
   "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
   "roles": {
     "realm": [
       {

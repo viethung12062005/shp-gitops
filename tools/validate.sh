@@ -500,6 +500,8 @@ for path in ("platform/charts/shp-keycloak/files/realm-shp.json", "platform/char
     if re.search(r'"credentials"\s*:\s*\[', text): problems.append(f"{path}: credentials")
     if realm.get("realm") != "shp": problems.append(f"{path}: realm name")
     if path.endswith("realm-shp-oci.json"):
+        if realm.get("ssoSessionIdleTimeout") != 1800 or realm.get("ssoSessionMaxLifespan") != 36000:
+            problems.append(f"{path}: ssoSessionIdleTimeout/ssoSessionMaxLifespan must be pinned to 1800/36000 (NFR-SEC14)")
         for c in realm.get("clients", []):
             if c.get("clientId", "").startswith("svc-") or c.get("clientId") == "shp-api":
                 if c.get("clientAuthenticatorType") != "client-secret" or not str(c.get("secret", "")).startswith("${SHP_OIDC_SECRET_"):
