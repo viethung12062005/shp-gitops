@@ -5,6 +5,7 @@ exec python3 - <<'PYTHON'
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,8 +14,47 @@ import sys
 import tempfile
 
 DEFAULT_VERIFY_WORKERS = 4
+DEFAULT_VERIFY_TMP_SIZE_LIMIT = 256 * 1024 * 1024
 path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/([^/]+)-(\d+)\.ndjson\Z")
 hex_pattern = re.compile(r"[0-9a-fA-F]{64}\Z")
+size_pattern = re.compile(r"(\d+)(Ki|Mi|Gi|Ti|K|M|G|T)?\Z")
+SIZE_UNITS = {
+    None: 1,
+    "Ki": 1024,
+    "Mi": 1024 ** 2,
+    "Gi": 1024 ** 3,
+    "Ti": 1024 ** 4,
+    "K": 1000,
+    "M": 1000 ** 2,
+    "G": 1000 ** 3,
+    "T": 1000 ** 4,
+}
+
+def parse_byte_size(raw):
+    if type(raw) is int:
+        if raw <= 0:
+            raise ValueError(f"byte size must be positive, got {raw}")
+        return raw
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid byte size: {raw!r}")
+    match = size_pattern.fullmatch(raw.strip())
+    if not match:
+        raise ValueError(f"invalid byte size: {raw!r}")
+    value = int(match.group(1)) * SIZE_UNITS[match.group(2)]
+    if value <= 0:
+        raise ValueError(f"byte size must be positive, got {raw!r}")
+    return value
+
+def compute_verify_byte_limits(tmp_size_limit):
+    if type(tmp_size_limit) is not int or tmp_size_limit <= 0:
+        raise ValueError(f"tmp_size_limit must be a positive int, got {tmp_size_limit!r}")
+    # Keep headroom below emptyDir.sizeLimit for CLI/Python temp files and filesystem overhead.
+    headroom = min(32 * 1024 * 1024, max(tmp_size_limit // 8, 1))
+    max_single_bytes = tmp_size_limit - headroom
+    budget_bytes = min(max_single_bytes, (tmp_size_limit * 3) // 4)
+    if budget_bytes < 1 or max_single_bytes < 1:
+        raise ValueError(f"tmp_size_limit too small: {tmp_size_limit}")
+    return budget_bytes, max_single_bytes
 
 def parse_batch_path(path):
     match = path_pattern.fullmatch(path)
@@ -39,7 +79,7 @@ def aws(endpoint, *args, allowed=False):
     return run(["aws", "--endpoint-url", endpoint, "s3api", *args, "--output", "json"], allowed)
 
 def list_s3_keys(endpoint, bucket):
-    keys = set()
+    keys = {}
     token = None
     while True:
         args = ["list-objects-v2", "--bucket", bucket, "--prefix", "v1/", "--no-paginate"]
@@ -51,7 +91,10 @@ def list_s3_keys(endpoint, bucket):
             key = item["Key"]
             if not path_pattern.fullmatch(key):
                 raise RuntimeError("unexpected S3 audit object key")
-            keys.add(key)
+            size = item.get("Size")
+            if size is not None and (type(size) is not int or size < 0):
+                raise RuntimeError(f"invalid S3 object size for {key}")
+            keys[key] = size
         if not listing.get("IsTruncated"):
             break
         token = listing.get("NextContinuationToken")
@@ -64,21 +107,37 @@ def s3_head_batchhash(endpoint, bucket, key):
     normalized = {k.lower(): str(v).lower() for k, v in (info.get("Metadata") or {}).items()}
     return normalized.get("batchhash")
 
-def s3_fetch_batch(endpoint, bucket, key, tmp_file):
+def s3_head_size(endpoint, bucket, key):
+    info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
+    size = info.get("ContentLength")
+    if type(size) is not int or size < 0:
+        raise RuntimeError(f"missing or invalid ContentLength for {key}")
+    return size
+
+def s3_download_batch(endpoint, bucket, key, tmp_file):
     stdout = aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file).stdout
     info = json.loads(stdout) if stdout.strip() else {}
     metadata = info.get("Metadata")
     if not metadata:
         head = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
         metadata = head.get("Metadata")
+    return metadata
+
+def s3_fetch_batch(endpoint, bucket, key, tmp_file):
+    metadata = s3_download_batch(endpoint, bucket, key, tmp_file)
     with open(tmp_file, "rb") as stream:
         return stream.read(), metadata
 
-def validate(data, metadata):
-    if not data.endswith(b"\n"):
+def s3_verify_batch(endpoint, bucket, key, tmp_file):
+    metadata = s3_download_batch(endpoint, bucket, key, tmp_file)
+    with open(tmp_file, "rb") as stream:
+        return validate_stream(stream, metadata)
+
+def validate_stream(stream, metadata):
+    header_line = stream.readline()
+    if not header_line or not header_line.endswith(b"\n"):
         raise ValueError("missing final newline")
-    first_nl = data.find(b"\n")
-    header = json.loads(data[:first_nl])
+    header = json.loads(header_line[:-1])
     if not isinstance(header, dict):
         raise ValueError("invalid header")
     prev = header.get("prevBatch")
@@ -88,23 +147,27 @@ def validate(data, metadata):
             or not hex_pattern.fullmatch(prev_hash) or type(count) is not int or count < 0
             or (prev is not None and (not isinstance(prev, str) or not path_pattern.fullmatch(prev)))):
         raise ValueError("invalid header")
-    pos = first_nl + 1
-    end = len(data)
+    hasher = hashlib.sha256(prev_hash.encode("utf-8"))
     seen = 0
-    while pos < end:
-        nl = data.find(b"\n", pos)
-        json.loads(data[pos:nl])
+    while True:
+        line = stream.readline()
+        if not line:
+            break
+        if not line.endswith(b"\n"):
+            raise ValueError("missing final newline")
+        json.loads(line[:-1])
+        hasher.update(line)
         seen += 1
-        pos = nl + 1
     if seen != count:
         raise ValueError("count mismatch")
-    hasher = hashlib.sha256(prev_hash.encode("utf-8"))
-    hasher.update(memoryview(data)[first_nl + 1:])
     digest = hasher.hexdigest()
     normalized = {k.lower(): str(v).lower() for k, v in (metadata or {}).items()}
     if normalized.get("batchhash") != digest:
         raise ValueError("hash mismatch")
     return prev, prev_hash, digest, count
+
+def validate(data, metadata):
+    return validate_stream(io.BytesIO(data), metadata)
 
 def compute_existing_tip_by_instance(existing_keys):
     tips = {}
@@ -237,55 +300,97 @@ def verify_existing_genesis(existing_keys, fetch_batch):
                     f"follows {prev_key} (sequence={prev_seq})"
                 )
 
-def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WORKERS):
+def verify_full_bucket(
+    existing_keys,
+    fetch_batch,
+    max_workers=DEFAULT_VERIFY_WORKERS,
+    key_sizes=None,
+    size_lookup=None,
+    tmp_size_limit=None,
+):
     if max_workers < 1:
         raise ValueError(f"max_workers must be >= 1, got {max_workers}")
-    existing_keys = set(existing_keys or ())
-    if not existing_keys:
+    if tmp_size_limit is None:
+        tmp_size_limit = DEFAULT_VERIFY_TMP_SIZE_LIMIT
+    budget_bytes, max_single_bytes = compute_verify_byte_limits(tmp_size_limit)
+
+    if key_sizes is None and isinstance(existing_keys, dict) and all(
+        v is None or type(v) is int for v in existing_keys.values()
+    ):
+        key_sizes = existing_keys
+    existing_key_set = set(existing_keys or ())
+    if not existing_key_set:
         return
     by_instance = {}
-    for key in existing_keys:
+    for key in existing_key_set:
         instance, seq = parse_batch_path(key)
         by_instance.setdefault(instance, []).append((seq, key))
 
-    def fetch_and_validate(key):
-        raw_bytes, metadata = fetch_batch(key)
-        try:
-            prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
-        except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
-            raise RuntimeError(f"invalid existing batch {key}: {error}") from error
-        finally:
-            del raw_bytes
-        return prev, prev_hash, batch_hash
+    def resolve_size(key):
+        size = key_sizes.get(key) if key_sizes is not None else None
+        if size is None and size_lookup is not None:
+            size = size_lookup(key)
+        if size is None:
+            return 0
+        if type(size) is not int or size < 0:
+            raise RuntimeError(f"invalid audit batch size for {key}: {size!r}")
+        return size
 
     ordered_items = []
     for instance in sorted(by_instance):
         items = sorted(by_instance[instance], key=lambda item: (item[0], item[1]))
         for seq, key in items:
-            ordered_items.append((instance, seq, key))
+            size = resolve_size(key)
+            if size > max_single_bytes:
+                raise RuntimeError(
+                    f"audit batch {key} ({size} bytes) exceeds temporary storage limit "
+                    f"({max_single_bytes} bytes usable of {tmp_size_limit} bytes)"
+                )
+            ordered_items.append((instance, seq, key, size))
+
+    def fetch_and_validate(key):
+        try:
+            result = fetch_batch(key)
+            if len(result) == 4:
+                prev, prev_hash, batch_hash, _ = result
+            else:
+                raw_bytes, metadata = result
+                try:
+                    prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
+                finally:
+                    del raw_bytes
+        except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        return prev, prev_hash, batch_hash
 
     executor = ThreadPoolExecutor(max_workers=max_workers)
     pending = deque()
+    in_flight_bytes = 0
     it = iter(ordered_items)
-    try:
-        for _ in range(max_workers):
-            nxt = next(it, None)
-            if nxt is None:
-                break
-            inst, seq, key = nxt
-            pending.append((inst, seq, key, executor.submit(fetch_and_validate, key)))
+    next_item = next(it, None)
 
+    def submit_ready():
+        nonlocal in_flight_bytes, next_item
+        while next_item is not None and len(pending) < max_workers:
+            n_inst, n_seq, n_key, n_size = next_item
+            # Allow a single batch above budget to run alone when nothing else is in flight.
+            if pending and in_flight_bytes + n_size > budget_bytes:
+                break
+            pending.append((n_inst, n_seq, n_key, n_size, executor.submit(fetch_and_validate, n_key)))
+            in_flight_bytes += n_size
+            next_item = next(it, None)
+
+    try:
+        submit_ready()
         current_instance = None
         expected_prev_seq = None
         expected_prev_key = None
         expected_prev_hash = None
         while pending:
-            instance, seq, key, future = pending.popleft()
+            instance, seq, key, size, future = pending.popleft()
             prev, prev_hash, batch_hash = future.result()
-            nxt = next(it, None)
-            if nxt is not None:
-                n_inst, n_seq, n_key = nxt
-                pending.append((n_inst, n_seq, n_key, executor.submit(fetch_and_validate, n_key)))
+            in_flight_bytes -= size
+            submit_ready()
             if instance != current_instance:
                 current_instance = instance
                 expected_prev_seq = None
@@ -331,6 +436,8 @@ def main():
     if verify_full_raw not in ("true", "false"):
         raise ValueError(f"invalid VERIFY_FULL_BUCKET value: {verify_full_raw}")
     verify_full_enabled = verify_full_raw == "true"
+    tmp_limit_raw = (os.environ.get("VERIFY_TMP_SIZE_LIMIT") or "").strip()
+    verify_tmp_limit = parse_byte_size(tmp_limit_raw) if tmp_limit_raw else DEFAULT_VERIFY_TMP_SIZE_LIMIT
 
     existing_s3_keys = list_s3_keys(endpoint, bucket)
     with tempfile.TemporaryDirectory() as tmp:
@@ -343,9 +450,19 @@ def main():
             finally:
                 if os.path.exists(path):
                     os.remove(path)
+        def verify_batch(key):
+            fd, path = tempfile.mkstemp(prefix="batch-", dir=tmp)
+            os.close(fd)
+            try:
+                return s3_verify_batch(endpoint, bucket, key, path)
+            finally:
+                if os.path.exists(path):
+                    os.remove(path)
+        def lookup_size(key):
+            return s3_head_size(endpoint, bucket, key)
         if existing_s3_keys:
             if verify_full_enabled:
-                verify_full_bucket(existing_s3_keys, fetch_batch)
+                verify_full_bucket(existing_s3_keys, verify_batch, size_lookup=lookup_size, tmp_size_limit=verify_tmp_limit)
                 print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")
                 return
             else:

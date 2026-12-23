@@ -1,7 +1,7 @@
 namespace: data
 labelPartOf: shp-audit-copy
 verifyActiveDeadlineSeconds: 3600  # must stay below 7200 s
-verifyTmpSizeLimit: 256Mi          # headroom for 4 concurrent maximum-size (5,000-record) batches
+verifyTmpSizeLimit: 256Mi          # /tmp emptyDir limit; verifier bounds in-flight download bytes below this limit
 s3:
   endpoint: ""  # FILL IN: OCI S3 compatibility endpoint
   bucket: ""    # FILL IN: immutable bucket name

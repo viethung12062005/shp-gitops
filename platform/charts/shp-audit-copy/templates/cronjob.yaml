@@ -44,6 +44,7 @@ spec:
               env:
                 {{- if $verify }}
                 - { name: VERIFY_FULL_BUCKET, value: "true" }
+                - { name: VERIFY_TMP_SIZE_LIMIT, value: {{ $.Values.verifyTmpSizeLimit | default "256Mi" | quote }} }
                 {{- end }}
                 - { name: HOME, value: /tmp }
                 - { name: S3_ENDPOINT, value: {{ $.Values.s3.endpoint | quote }} }

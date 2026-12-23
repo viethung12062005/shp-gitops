@@ -1160,6 +1160,13 @@ try:
     env = normalized["spec"]["containers"][0]["env"]
     if env.count({"name": "VERIFY_FULL_BUCKET", "value": "true"}) != 1: bad.append("verification job must enable full bucket verification")
     else: env.remove({"name": "VERIFY_FULL_BUCKET", "value": "true"})
+    with open("platform/charts/shp-audit-copy/values.yaml", encoding="utf-8") as vf:
+        audit_values = yaml.safe_load(vf) or {}
+    expected_tmp_limit = str(audit_values.get("verifyTmpSizeLimit", ""))
+    if env.count({"name": "VERIFY_TMP_SIZE_LIMIT", "value": expected_tmp_limit}) != 1:
+        bad.append(f"verification job must pass VERIFY_TMP_SIZE_LIMIT={expected_tmp_limit!r}")
+    else:
+        env.remove({"name": "VERIFY_TMP_SIZE_LIMIT", "value": expected_tmp_limit})
     copy_tmp_vol = next((v for v in copy_template["spec"]["volumes"] if v["name"] == "tmp"), {})
     verify_tmp_vol = next((v for v in normalized["spec"]["volumes"] if v["name"] == "tmp"), {})
     if copy_tmp_vol.get("emptyDir") != {"sizeLimit": "64Mi"}:
@@ -1309,32 +1316,43 @@ try:
         else:
             bad.append("parallel full verification accepted a failed download")
     check_parallel_verify()
-    # Regression test: temp-space bound with maximum-size (5,000-record) batches and 4 workers.
+    # Regression tests: byte-bounded temp storage with max-size (64 KiB) events,
+    # an above-budget batch running alone, and an un-fittable batch failing loudly.
     def check_temp_space_bound():
         from unittest.mock import patch
         from types import SimpleNamespace
-        rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * 3450}).encode() + b"\n"
-        body = rec * 5000
-        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as tmp_root:
-            keys, meta_map = [], {}
+        tmp_limit_bytes = namespace["parse_byte_size"](expected_tmp_limit)
+        budget_bytes, max_single_bytes = namespace["compute_verify_byte_limits"](tmp_limit_bytes)
+        base_rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": ""}).encode() + b"\n"
+        rec_64k = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * (65536 - len(base_rec))}).encode() + b"\n"
+        if len(rec_64k) != 65536:
+            bad.append(f"64 KiB synthetic event size mismatch: {len(rec_64k)}")
+            return
+        chunk_16 = rec_64k * 16  # 1 MiB repeated chunk
+        def build_chain(prefix, counts):
+            meta_map, size_map = {}, {}
             prev_k, prev_h = None, "0" * 64
-            max_batch_bytes = 0
-            for seq in range(1, 7):
-                k = f"v1/2026/01/01/00/maxnode-{seq}.ndjson"
-                hdr = json.dumps({"type": "batch-header", "prevBatch": prev_k, "prevHash": prev_h, "count": 5000}).encode() + b"\n"
-                h = hashlib.sha256(prev_h.encode() + body).hexdigest()
-                p = os.path.join(src_dir, f"{seq}.ndjson")
-                with open(p, "wb") as bf:
-                    bf.write(hdr)
-                    bf.write(body)
-                sz = os.path.getsize(p)
-                if sz > max_batch_bytes: max_batch_bytes = sz
-                keys.append(k)
-                meta_map[k] = (p, h)
+            for seq, count in enumerate(counts, 1):
+                k = f"v1/2026/01/01/00/{prefix}-{seq}.ndjson"
+                hdr = json.dumps({"type": "batch-header", "prevBatch": prev_k, "prevHash": prev_h, "count": count}).encode() + b"\n"
+                hasher = hashlib.sha256(prev_h.encode("utf-8"))
+                full_chunks, rem = divmod(count, 16)
+                for _ in range(full_chunks):
+                    hasher.update(chunk_16)
+                for _ in range(rem):
+                    hasher.update(rec_64k)
+                h = hasher.hexdigest()
+                sz = len(hdr) + count * len(rec_64k)
+                meta_map[k] = (hdr, count, sz, h)
+                size_map[k] = sz
                 prev_k, prev_h = k, h
-            del body
+            return meta_map, size_map
+
+        def run_verify_scenario(meta_map, size_map, watch_key=None, use_head_fallback=False):
             lock = threading.Lock()
-            peak_files, peak_bytes = 0, 0
+            peak_files, peak_bytes, fetched = 0, 0, []
+            active_keys = set()
+            max_concurrent_with_watch = 0
             def sample_dir(d):
                 nonlocal peak_files, peak_bytes
                 count, total = 0, 0
@@ -1348,36 +1366,103 @@ try:
                 with lock:
                     if count > peak_files: peak_files = count
                     if total > peak_bytes: peak_bytes = total
-            def fake_aws_get(endpoint, *args, **kwargs):
-                assert args[0] == "get-object"
+            def fake_aws(endpoint, *args, **kwargs):
+                op = args[0]
                 key = args[args.index("--key") + 1]
+                hdr, count, sz, h = meta_map[key]
+                if op == "head-object":
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"ContentLength": sz, "Metadata": {"batchhash": h}}), stderr="")
+                assert op == "get-object"
                 dst = args[-1]
-                src_p, h = meta_map[key]
-                with open(src_p, "rb") as sf, open(dst, "wb") as df:
-                    while True:
-                        chunk = sf.read(1048576)
-                        if not chunk: break
-                        df.write(chunk)
-                sample_dir(os.path.dirname(dst))
-                time.sleep(0.02)
-                sample_dir(os.path.dirname(dst))
+                with lock:
+                    fetched.append(key)
+                    active_keys.add(key)
+                    if watch_key and watch_key in active_keys:
+                        nonlocal max_concurrent_with_watch
+                        if len(active_keys) > max_concurrent_with_watch:
+                            max_concurrent_with_watch = len(active_keys)
+                try:
+                    with open(dst, "wb") as df:
+                        df.write(hdr)
+                        full_chunks, rem = divmod(count, 16)
+                        for _ in range(full_chunks):
+                            df.write(chunk_16)
+                        for _ in range(rem):
+                            df.write(rec_64k)
+                    sample_dir(os.path.dirname(dst))
+                    time.sleep(0.02)
+                    sample_dir(os.path.dirname(dst))
+                finally:
+                    with lock:
+                        active_keys.discard(key)
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"Metadata": {"batchhash": h}}), stderr="")
-            orig_mkdtemp = tempfile.mkdtemp
-            created_dirs = []
-            def track_mkdtemp(suffix=None, prefix=None, dir=None):
-                d = orig_mkdtemp(suffix=suffix, prefix=prefix, dir=tmp_root)
-                created_dirs.append(d)
-                return d
-            with patch.dict(os.environ, {"S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test", "VERIFY_FULL_BUCKET": "true"}), \
-                 patch.object(tempfile, "mkdtemp", side_effect=track_mkdtemp), \
-                 patch.dict(namespace, {"list_s3_keys": lambda *a: set(keys), "aws": fake_aws_get}):
+            with tempfile.TemporaryDirectory() as tmp_root:
+                orig_mkdtemp = tempfile.mkdtemp
+                created_dirs = []
+                def track_mkdtemp(suffix=None, prefix=None, dir=None):
+                    d = orig_mkdtemp(suffix=suffix, prefix=prefix, dir=tmp_root)
+                    created_dirs.append(d)
+                    return d
+                listed = set(size_map) if use_head_fallback else dict(size_map)
+                with patch.dict(os.environ, {
+                    "S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test",
+                    "VERIFY_FULL_BUCKET": "true", "VERIFY_TMP_SIZE_LIMIT": expected_tmp_limit,
+                }), \
+                     patch.object(tempfile, "mkdtemp", side_effect=track_mkdtemp), \
+                     patch.dict(namespace, {"list_s3_keys": lambda *a: listed, "aws": fake_aws}):
+                    namespace["main"]()
+                leftover = any(os.path.exists(d) and os.listdir(d) for d in created_dirs) or bool(os.listdir(tmp_root))
+            return peak_files, peak_bytes, fetched, max_concurrent_with_watch, leftover
+
+        # 1) Concurrent batches of 64 KiB events (~93.75 MiB each; 4 concurrent would be ~375 MiB > 256 MiB).
+        meta_c, sizes_c = build_chain("max64k", [1500, 1500, 1500, 1500, 1500, 1500])
+        peak_files, peak_bytes, fetched, _, leftover = run_verify_scenario(meta_c, sizes_c)
+        if sorted(fetched) != sorted(sizes_c):
+            bad.append("byte-bounded verify did not check every 64 KiB batch")
+        if peak_bytes >= tmp_limit_bytes:
+            bad.append(f"concurrent 64 KiB verify exceeded {expected_tmp_limit} (peak_bytes={peak_bytes})")
+        if peak_files > 2:
+            bad.append(f"concurrent 64 KiB verify exceeded byte budget concurrency (peak_files={peak_files})")
+        if leftover:
+            bad.append("concurrent 64 KiB verify left temporary files behind")
+
+        # 2) One batch above the concurrency budget (~200 MiB > 192 MiB budget, <= 224 MiB usable limit) runs alone.
+        over_count = (budget_bytes // 65536) + 128  # ~200 MiB
+        assert over_count * 65536 < max_single_bytes
+        meta_o, sizes_o = build_chain("overbudget", [512, over_count, 512])
+        over_key = "v1/2026/01/01/00/overbudget-2.ndjson"
+        peak_files, peak_bytes, fetched, max_conc_over, leftover = run_verify_scenario(
+            meta_o, sizes_o, watch_key=over_key, use_head_fallback=True
+        )
+        if sorted(fetched) != sorted(sizes_o):
+            bad.append("above-budget verify did not check every batch")
+        if max_conc_over != 1:
+            bad.append(f"above-budget batch did not run alone (max_concurrent={max_conc_over})")
+        if peak_bytes >= tmp_limit_bytes:
+            bad.append(f"above-budget verify exceeded {expected_tmp_limit} (peak_bytes={peak_bytes})")
+        if leftover:
+            bad.append("above-budget verify left temporary files behind")
+
+        # 3) One batch that truly cannot fit (5,000 * 64 KiB = 312.5 MiB > 256 MiB) fails loudly without downloading.
+        huge_key = "v1/2026/01/01/00/toobig-1.ndjson"
+        huge_size = 5000 * 65536 + 128
+        downloaded_huge = []
+        def fail_if_downloaded(endpoint, *args, **kwargs):
+            downloaded_huge.append(args)
+            raise AssertionError("un-fittable batch must fail before download")
+        with patch.dict(os.environ, {
+            "S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test",
+            "VERIFY_FULL_BUCKET": "true", "VERIFY_TMP_SIZE_LIMIT": expected_tmp_limit,
+        }), patch.dict(namespace, {"list_s3_keys": lambda *a: {huge_key: huge_size}, "aws": fail_if_downloaded}):
+            try:
                 namespace["main"]()
-            if peak_files < 1 or peak_files > 4:
-                bad.append(f"verify temp files exceeded worker count 4 (peak_files={peak_files})")
-            if peak_bytes > 4 * max_batch_bytes or peak_bytes >= 256 * 1024 * 1024:
-                bad.append(f"verify peak temp bytes exceeded bound (peak_bytes={peak_bytes}, limit=256Mi)")
-            if any(os.path.exists(d) and os.listdir(d) for d in created_dirs) or os.listdir(tmp_root):
-                bad.append("verify left temporary batch files behind after completion")
+            except RuntimeError as err:
+                if huge_key not in str(err) or "temporary storage limit" not in str(err):
+                    bad.append(f"un-fittable batch error message unclear: {err}")
+            else:
+                bad.append("un-fittable 5,000x64KiB batch was accepted or skipped instead of failing loudly")
+        if downloaded_huge:
+            bad.append("un-fittable batch attempted download instead of failing beforehand")
     check_temp_space_bound()
     # Run the copy loop with a reversed backlog and record storage operations.
     from unittest.mock import patch
