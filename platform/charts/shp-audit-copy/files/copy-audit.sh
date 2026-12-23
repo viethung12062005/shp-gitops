@@ -9,14 +9,21 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 DEFAULT_VERIFY_WORKERS = 4
 MAX_LINE_BYTES = 128 * 1024  # above 64 KiB CloudEvent limit plus envelope
 MAX_STDERR_BYTES = 4096
+# A HEAD or download that fails for transport reasons is tried this many times in total, pausing between tries.
+TRANSFER_ATTEMPTS = 3
+TRANSFER_RETRY_PAUSE_SECONDS = 1
+EXIT_WAIT_SECONDS = 30
+ERROR_TEXT_LIMIT = 300
 VERIFY_AWS_CONFIG = (
     "[default]\n"
     "s3 =\n"
@@ -26,6 +33,41 @@ VERIFY_AWS_CONFIG = (
 )
 path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/([^/]+)-(\d+)\.ndjson\Z")
 hex_pattern = re.compile(r"[0-9a-fA-F]{64}\Z")
+
+class TransferError(RuntimeError):
+    """A HEAD or download failed, or delivered fewer bytes than S3 reports. Retried; never reported as invalid content."""
+
+class Terminated(RuntimeError):
+    """SIGTERM arrived: stop at once, print the summary line, exit non-zero. Never retried."""
+
+# Set by the SIGTERM handler. Live aws s3 cp children are tracked so the handler can stop them.
+_terminating = threading.Event()
+_children_lock = threading.RLock()
+_children = set()
+
+_stats_lock = threading.Lock()
+_stats = {"checked": 0, "retried": set()}
+
+def note_checked():
+    with _stats_lock:
+        _stats["checked"] += 1
+
+def note_retry(key):
+    with _stats_lock:
+        _stats["retried"].add(key)
+
+def stats_summary():
+    with _stats_lock:
+        return _stats["checked"], len(_stats["retried"])
+
+def short_text(text, limit=ERROR_TEXT_LIMIT):
+    collapsed = " ".join(text.split())
+    return collapsed if len(collapsed) <= limit else collapsed[:limit] + "..."
+
+def stderr_detail(text, byte_count=0):
+    if text:
+        return f": {text}"
+    return f": ({byte_count} bytes on stderr)" if byte_count else ""
 
 def parse_batch_path(path):
     match = path_pattern.fullmatch(path)
@@ -70,9 +112,38 @@ def list_s3_keys(endpoint, bucket):
             raise RuntimeError("truncated S3 listing missing NextContinuationToken")
     return keys
 
+# Permanent HEAD errors: retrying cannot help, so they are raised at once (as a failed HEAD always was before the retry).
+ABSENT_PATTERN = re.compile(r"\(404\)|\bNoSuchKey\b|\bNotFound\b|\bNot Found\b")
+DENIED_PATTERN = re.compile(r"\(403\)|\bAccessDenied\b|\bForbidden\b")
+
+def s3_head_object(endpoint, bucket, key):
+    for attempt in range(1, TRANSFER_ATTEMPTS + 1):
+        result = aws(endpoint, "head-object", "--bucket", bucket, "--key", key, allowed=True)
+        if result.returncode == 0:
+            try:
+                info = json.loads(result.stdout)
+            except ValueError:
+                info = None
+            if isinstance(info, dict):
+                return info
+            detail = "unparseable output"
+        else:
+            stderr_text = result.stderr or ""
+            if ABSENT_PATTERN.search(stderr_text) or DENIED_PATTERN.search(stderr_text):
+                reason = "object absent" if ABSENT_PATTERN.search(stderr_text) else "access denied"
+                raise RuntimeError(
+                    f"command failed: aws s3api head-object for {key}: {reason}{stderr_detail(short_text(stderr_text))}"
+                )
+            detail = f"exit {result.returncode}{stderr_detail(short_text(stderr_text))}"
+        if attempt == TRANSFER_ATTEMPTS:
+            raise TransferError(f"head-object for {key} failed after {attempt} attempts: {detail}")
+        if _terminating.is_set():
+            raise Terminated(f"SIGTERM received; head-object for {key} not retried")
+        note_retry(key)
+        time.sleep(TRANSFER_RETRY_PAUSE_SECONDS)
+
 def s3_head_metadata(endpoint, bucket, key):
-    info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
-    return info.get("Metadata") or {}
+    return s3_head_object(endpoint, bucket, key).get("Metadata") or {}
 
 def s3_head_batchhash(endpoint, bucket, key):
     metadata = s3_head_metadata(endpoint, bucket, key)
@@ -91,6 +162,48 @@ def s3_fetch_batch(endpoint, bucket, key, tmp_file):
     metadata = s3_download_batch(endpoint, bucket, key, tmp_file)
     with open(tmp_file, "rb") as stream:
         return stream.read(), metadata
+
+def _fetch_batch_once(endpoint, bucket, key, tmp_file):
+    result = aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file, allowed=True)
+    failed = result.returncode != 0
+    info = json.loads(result.stdout) if not failed and result.stdout.strip() else {}
+    if failed or _content_length(info) is None or not info.get("Metadata"):
+        # No usable answer from get-object: S3's HEAD gives the length and the metadata.
+        info = s3_head_object(endpoint, bucket, key)
+    expected = _content_length(info)
+    if expected is None:
+        # Permanent: a retry cannot make S3 report a length.
+        raise RuntimeError(f"command failed: no ContentLength for {key}; the download length cannot be checked")
+    received = os.path.getsize(tmp_file)
+    exit_text = f"exit {result.returncode}{stderr_detail(short_text(result.stderr or ''))}" if failed else ""
+    if received != expected:
+        raise TransferError(f"aws s3api get-object for {key} delivered {received} of {expected} bytes"
+                            + (f", {exit_text}" if failed else ""))
+    with open(tmp_file, "rb") as stream:
+        raw = stream.read()
+    metadata = info.get("Metadata") or {}
+    if failed:
+        try:
+            validate(raw, metadata)
+        except (ValueError, KeyError, UnicodeError):
+            # Every byte arrived and the content is wrong: the caller reports it once, never as a transfer error.
+            return raw, metadata
+        raise TransferError(f"aws s3api get-object for {key} {exit_text}")
+    return raw, metadata
+
+def s3_fetch_batch_bounded(endpoint, bucket, key, tmp_file):
+    # Used by verify_existing_genesis only. An interrupted or short download is retried (TRANSFER_ATTEMPTS in total);
+    # a complete download is returned unchanged, so a content error is raised once, by the caller, and never retried.
+    for attempt in range(1, TRANSFER_ATTEMPTS + 1):
+        try:
+            return _fetch_batch_once(endpoint, bucket, key, tmp_file)
+        except TransferError as error:
+            if attempt == TRANSFER_ATTEMPTS:
+                raise TransferError(f"transfer failed for {key} after {attempt} attempts: {error}") from error
+            if _terminating.is_set():
+                raise Terminated(f"SIGTERM received; {key} not retried") from error
+            note_retry(key)
+            time.sleep(TRANSFER_RETRY_PAUSE_SECONDS)
 
 def write_verify_aws_config(directory):
     path = os.path.join(directory, "aws-verify.conf")
@@ -129,82 +242,164 @@ def s3_open_stream(endpoint, bucket, key, aws_config_file=None):
     if aws_config_file:
         env = dict(os.environ)
         env["AWS_CONFIG_FILE"] = aws_config_file
-    return subprocess.Popen(
-        ["aws", "--endpoint-url", endpoint, "s3", "cp", f"s3://{bucket}/{key}", "-", "--only-show-errors"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        bufsize=65536,
-        env=env,
-    )
+    with _children_lock:
+        if _terminating.is_set():
+            raise Terminated("SIGTERM received; no new aws s3 cp started")
+        proc = subprocess.Popen(
+            ["aws", "--endpoint-url", endpoint, "s3", "cp", f"s3://{bucket}/{key}", "-", "--only-show-errors"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=65536,
+            env=env,
+        )
+        _children.add(proc)
+    return proc
+
+class _CountingReader:
+    """Wraps the download pipe: counts bytes and records whether the stream ended (a short final read)."""
+
+    def __init__(self, raw):
+        self._raw = raw
+        self.received = 0
+        self.ended = False
+
+    def readline(self, size=-1):
+        line = self._raw.readline(size)
+        self.received += len(line)
+        if not line or (not line.endswith(b"\n") and (size < 0 or len(line) < size)):
+            self.ended = True
+        return line
+
+def _stop_process(proc):
+    # Stop a child we no longer need. Its exit status is not evidence of anything once we stopped it.
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.wait()
+
+def _wait_for_exit(proc):
+    try:
+        return proc.wait(timeout=EXIT_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        _stop_process(proc)
+        raise TransferError(f"aws s3 cp did not exit within {EXIT_WAIT_SECONDS}s after its output ended")
+
+def _content_length(info):
+    value = info.get("ContentLength")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+def _stream_batch_once(bucket, key, metadata, expected, endpoint, aws_config_file):
+    proc = s3_open_stream(endpoint, bucket, key, aws_config_file=aws_config_file)
+    stderr_state = {"bytes": 0, "chunks": []}
+    stderr_thread = None
+    thread_started = False
+    reader = None
+    content_error = None
+    result = None
+    returncode = None
+    stopped_early = False
+    try:
+        stderr_thread = threading.Thread(
+            target=_drain_stderr,
+            args=(proc.stderr, stderr_state),
+            daemon=True,
+        )
+        stderr_thread.start()
+        thread_started = True
+        reader = _CountingReader(proc.stdout)
+        try:
+            result = validate_stream(reader, metadata)
+        except ValueError as error:
+            content_error = error
+        if content_error is not None and not reader.ended:
+            # The content is wrong while bytes are still arriving: stop the download. Its exit status is ignored.
+            stopped_early = True
+            _stop_process(proc)
+        else:
+            returncode = _wait_for_exit(proc)
+    finally:
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        if not thread_started and proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+        _stop_process(proc)
+        with _children_lock:
+            _children.discard(proc)
+        if thread_started:
+            stderr_thread.join(timeout=5)
+    if thread_started and stderr_thread.is_alive():
+        raise RuntimeError("command failed: aws s3 cp stderr did not close")
+    if _terminating.is_set():
+        raise Terminated("SIGTERM received; download stopped")
+    stderr_bytes = stderr_state["bytes"]
+    stderr_text = short_text(b"".join(stderr_state["chunks"]).decode("utf-8", errors="replace"))
+    received = reader.received if reader is not None else 0
+    expected_text = "unknown" if expected is None else str(expected)
+    if stopped_early:
+        raise content_error
+    if content_error is not None and expected is not None and received >= expected:
+        # Every byte arrived and the content is wrong: invalid, reported at once, never retried.
+        # The exit status of aws does not change this.
+        raise content_error
+    if returncode != 0:
+        raise TransferError(
+            f"aws s3 cp exit {returncode}, received {received} of {expected_text} bytes"
+            f"{stderr_detail(stderr_text, stderr_bytes)}"
+        )
+    if expected is not None and received < expected:
+        raise TransferError(
+            f"aws s3 cp delivered {received} of {expected} bytes{stderr_detail(stderr_text, stderr_bytes)}"
+        )
+    if content_error is not None:
+        # All bytes arrived and the content is still wrong: invalid, reported at once, never retried.
+        raise content_error
+    if stderr_bytes > 0:
+        raise RuntimeError(f"command failed: aws s3 cp stderr: {stderr_text or f'({stderr_bytes} bytes on stderr)'}")
+    return result
 
 def s3_verify_batch(endpoint, bucket, key, aws_config_file=None):
-    metadata = s3_head_metadata(endpoint, bucket, key)
+    info = s3_head_object(endpoint, bucket, key)
+    metadata = info.get("Metadata") or {}
+    expected = _content_length(info)
+    if expected is None:
+        # Without a declared length a short download cannot be told from a complete one: fail closed.
+        raise TransferError(f"head-object for {key} returned no ContentLength; the download length cannot be checked")
     owned_tmp_dir = None
     if aws_config_file is None:
         owned_tmp_dir = tempfile.TemporaryDirectory(prefix="audit-aws-")
     try:
         if aws_config_file is None:
             aws_config_file = write_verify_aws_config(owned_tmp_dir.name)
-        proc = s3_open_stream(endpoint, bucket, key, aws_config_file=aws_config_file)
-        stderr_state = {"bytes": 0, "chunks": []}
-        stderr_thread = None
-        thread_started = False
-        completed = False
-        try:
-            stderr_thread = threading.Thread(
-                target=_drain_stderr,
-                args=(proc.stderr, stderr_state),
-                daemon=True,
-            )
-            stderr_thread.start()
-            thread_started = True
-            result = validate_stream(proc.stdout, metadata)
-            completed = True
-        finally:
-            if proc.stdout is not None:
-                try:
-                    proc.stdout.close()
-                except OSError:
-                    pass
-            if not thread_started and proc.stderr is not None:
-                try:
-                    proc.stderr.close()
-                except OSError:
-                    pass
-            if not completed and proc.poll() is None:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                    except OSError:
-                        pass
-                    proc.wait()
-            else:
-                proc.wait()
-            if thread_started:
-                stderr_thread.join(timeout=5)
+        for attempt in range(1, TRANSFER_ATTEMPTS + 1):
+            try:
+                return _stream_batch_once(bucket, key, metadata, expected, endpoint, aws_config_file)
+            except TransferError as error:
+                if attempt == TRANSFER_ATTEMPTS:
+                    raise TransferError(f"transfer failed for {key} after {attempt} attempts: {error}") from error
+                if _terminating.is_set():
+                    raise Terminated(f"SIGTERM received; {key} not retried") from error
+                note_retry(key)
+                time.sleep(TRANSFER_RETRY_PAUSE_SECONDS)
     finally:
         if owned_tmp_dir is not None:
             owned_tmp_dir.cleanup()
-    if stderr_thread.is_alive():
-        raise RuntimeError("command failed: aws s3 cp stderr did not close")
-    stderr_bytes = stderr_state["bytes"]
-    stderr_text = b"".join(stderr_state["chunks"]).decode("utf-8", errors="replace").strip()
-    if proc.returncode != 0:
-        detail = (
-            f": {stderr_text}" if stderr_text
-            else (f": ({stderr_bytes} bytes on stderr)" if stderr_bytes else "")
-        )
-        raise RuntimeError(f"command failed: aws s3 cp (exit {proc.returncode}){detail}")
-    if stderr_bytes > 0:
-        detail = stderr_text if stderr_text else f"({stderr_bytes} bytes on stderr)"
-        raise RuntimeError(f"command failed: aws s3 cp stderr: {detail}")
-    return result
 
 def _readline_bounded(stream, max_line_bytes=MAX_LINE_BYTES):
     if max_line_bytes is None:
@@ -372,6 +567,7 @@ def verify_existing_genesis(existing_keys, fetch_batch):
             raise RuntimeError(
                 f"invalid genesis hash for existing batch {min_key}: prevHash={prev_hash}"
             )
+        note_checked()
         _, max_key = items[-1]
         if max_key != min_key:
             raw_bytes, metadata = fetch_batch(max_key)
@@ -379,6 +575,7 @@ def verify_existing_genesis(existing_keys, fetch_batch):
                 validate(raw_bytes, metadata)
             except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
                 raise RuntimeError(f"invalid existing tip batch {max_key}: {error}") from error
+            note_checked()
         for i in range(1, len(items)):
             prev_seq, prev_key = items[i - 1]
             seq, key = items[i]
@@ -474,6 +671,7 @@ def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WO
             expected_prev_seq = seq
             expected_prev_key = key
             expected_prev_hash = batch_hash.lower()
+            note_checked()
     finally:
         executor.shutdown(wait=True, cancel_futures=True)
 
@@ -494,7 +692,7 @@ def main():
             fd, path = tempfile.mkstemp(prefix="batch-", dir=tmp)
             os.close(fd)
             try:
-                return s3_fetch_batch(endpoint, bucket, key, path)
+                return s3_fetch_batch_bounded(endpoint, bucket, key, path)
             finally:
                 if os.path.exists(path):
                     os.remove(path)
@@ -506,7 +704,8 @@ def main():
         if existing_s3_keys:
             if verify_full_enabled:
                 verify_full_bucket(existing_s3_keys, verify_batch)
-                print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")
+                print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3); "
+                      f"keys retried after transfer errors: {stats_summary()[1]}")
                 return
             else:
                 verify_existing_genesis(existing_s3_keys, fetch_batch)
@@ -573,13 +772,30 @@ def main():
             tip_by_instance[instance] = (seq, key, batch_hash)
             os.remove(stage_path)
             copied_count += 1
+            note_checked()
 
-        print(f"Verified {copied_count} newly copied audit batches ({len(existing_s3_keys)} existing in S3)")
+        print(f"Verified {copied_count} newly copied audit batches ({len(existing_s3_keys)} existing in S3); "
+              f"keys retried after transfer errors: {stats_summary()[1]}")
+
+def _on_sigterm(signum, frame):
+    # Stop the aws children (they would otherwise run on after this process exits), then unwind to the summary line.
+    with _children_lock:
+        _terminating.set()
+        children = list(_children)
+    for child in children:
+        try:
+            child.terminate()
+        except OSError:
+            pass
+    raise Terminated("SIGTERM received; verification stopped")
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         main()
     except (RuntimeError, ValueError, KeyError, OSError, UnicodeError) as error:
-        print(f"Audit copy failed: {type(error).__name__}: {error}", file=sys.stderr)
+        checked, retried = stats_summary()
+        print(f"Audit copy failed: {type(error).__name__}: {error} "
+              f"(batches checked so far: {checked}; keys retried after transfer errors: {retried})", file=sys.stderr)
         sys.exit(1)
 PYTHON

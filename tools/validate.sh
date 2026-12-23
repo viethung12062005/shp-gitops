@@ -1365,9 +1365,9 @@ if rest[0] == "s3api":
     if op == "head-object":
         key = rest[rest.index("--key") + 1]
         spec = manifest[key]
-        resp = {"Metadata": {"batchhash": spec["batchhash"]}}
-        if "head_size" in spec:
-            resp["ContentLength"] = spec["head_size"]
+        # A HEAD always reports ContentLength (a missing one is a transfer error): the length of a complete batch unless the case overrides it.
+        hdr_len = len(json.dumps({"type": "batch-header", "prevBatch": spec["prevBatch"], "prevHash": spec["prevHash"], "count": spec["count"]}).encode("utf-8")) + 1
+        resp = {"Metadata": {"batchhash": spec["batchhash"]}, "ContentLength": spec.get("head_size", hdr_len + spec["count"] * 65536)}
         sys.stdout.write(json.dumps(resp))
         sys.exit(0)
     sys.stderr.write(f"unsupported s3api op: {op}\n")
@@ -1602,12 +1602,13 @@ sys.exit(2)
         if pconc != 4:
             bad.append(f"4x 5,000x64KiB verify expected peak concurrency 4, got {pconc}")
 
-        # 3) Wrong declared sizes in listing and HEAD change nothing.
+        # 3) Wrong declared sizes in listing and HEAD change nothing when HEAD declares fewer bytes than arrive.
+        # (A HEAD ContentLength larger than the bytes delivered is a transfer error; see tools/test_copy_audit.py.)
         k1 = "v1/2026/01/01/00/wrongsz-1.ndjson"
         k2 = "v1/2026/01/01/00/wrongsz-2.ndjson"
         rc, _, err, _, _, _, _ = run_script_scenario({
             k1: {"prevBatch": None, "prevHash": "0" * 64, "count": 4, "batchhash": hash_4_genesis, "list_size": 1, "head_size": 1},
-            k2: {"prevBatch": k1, "prevHash": hash_4_genesis, "count": 4, "batchhash": hash_4_second, "list_size": 10**12, "head_size": 10**12},
+            k2: {"prevBatch": k1, "prevHash": hash_4_genesis, "count": 4, "batchhash": hash_4_second, "list_size": 10**12, "head_size": 1},
         })
         if rc != 0:
             bad.append(f"wrong declared sizes caused verify failure (rc={rc}): {err.strip()}")
@@ -1673,7 +1674,7 @@ sys.exit(2)
                 return False
         try:
             with _patch.dict(namespace, {
-                "s3_head_metadata": lambda *a, **kw: {"batchhash": "0" * 64},
+                "s3_head_object": lambda *a, **kw: {"ContentLength": 1, "Metadata": {"batchhash": "0" * 64}},
                 "s3_open_stream": fake_open_stream,
             }), _patch.object(namespace["threading"], "Thread", FailingThread):
                 try:
@@ -1802,6 +1803,9 @@ except (KeyError, ValueError, TypeError) as e: bad.append(str(e))
 print("  " + ("; ".join(bad) if bad else "ok: audit-copy configuration, security and egress"))
 sys.exit(bool(bad))
 PY_AUDIT
+
+echo "== 3k. Audit copy: transfer errors retried, invalid content reported at once (OBS-13)"
+python3 -I tools/test_copy_audit.py platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
 
 echo "== 3l. Optional ClamAV malware scanner (GOP-22)"
 python3 -I - "$OUT" <<'PY_CLAMAV' || fail=1
