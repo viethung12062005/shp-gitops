@@ -3,7 +3,7 @@
 nameOverride: ml
 image:
   repository: ghcr.io/viethung12062005/shp-ml
-  digest: "sha256:dc603eefde90d92e922302a47875a322d12cf2c24543303d322ade5373cc6727"
+  digest: "sha256:46a552a06812ca5224c9dbb9a4a1757404305249aa8b305038f824d412860a25"
 env:
   OTEL_SERVICE_NAME: ml
   OIDC_AUDIENCE: svc-ml
