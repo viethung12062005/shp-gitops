@@ -95,8 +95,10 @@ spec:
             runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpTelemetryTargetDown.md"
 
         - alert: ShpTempoSpanExportFailed
+          # Failed sends (Tempo unreachable or rejecting) and sending-queue overflow (spans dropped before a send).
           expr: |
-            sum(increase({__name__=~"otelcol_exporter_send_failed_spans(_total)?", exporter="otlp_grpc/tempo"}[5m])) > 0
+            sum(increase({__name__=~"otelcol_exporter_(send|enqueue)_failed_spans(_total)?", exporter="otlp_grpc/tempo"}[5m])) > 0
+          for: 5m
           labels:
             severity: warning
             team: platform

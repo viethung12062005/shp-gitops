@@ -37,3 +37,43 @@ tests:
       - expr: 'ALERTS{alertname="ShpBreakGlassGranted",alertstate="firing"}'
         eval_time: 20m
         exp_samples: []
+  - name: an old grant does not fire again after a scrape gap or a Prometheus outage
+    interval: 30s
+    input_series:
+      # Grant count 1 for 5 minutes, then no samples for 20 minutes (outage), then the same value again.
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201",pod="clinical-a"}'
+        values: '1x10 _x40 1x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ShpBreakGlassGranted",alertstate="firing"}'
+        eval_time: 27m
+        exp_samples: []
+  - name: first grant of a new pod after a pod restart fires, the old pod does not
+    interval: 30s
+    input_series:
+      # The old pod stops at 5 minutes; the restarted pod's counter starts at 1 at 5.5 minutes.
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201",pod="clinical-a"}'
+        values: '1x10'
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201",pod="clinical-b"}'
+        values: '_x10 1x20'
+    promql_expr_test:
+      # The alert is an aggregate (sum), so one firing alert covers the new pod's first grant; the old pod adds nothing.
+      - expr: 'count(ALERTS{alertname="ShpBreakGlassGranted",alertstate="firing"})'
+        eval_time: 6m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'ALERTS{alertname="ShpBreakGlassGranted",alertstate="firing"}'
+        eval_time: 14m
+        exp_samples: []
+  - name: a counter reset inside the window (container restart with a grant) fires
+    interval: 30s
+    input_series:
+      # Counter 5 until 5 minutes, then the container restarted and its counter is 1 again.
+      - series: 'http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201",pod="clinical-a"}'
+        values: '5x10 1x20'
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="ShpBreakGlassGranted",alertstate="firing"})'
+        eval_time: 6m
+        exp_samples:
+          - labels: '{}'
+            value: 1
