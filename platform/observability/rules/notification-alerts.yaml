@@ -1,6 +1,7 @@
 # Reminder send latency alert (NTF-13, NFR-P8): at least 99% of appointment reminders are sent within 5 minutes.
 # No minimum volume: with fewer than 100 reminders in the window, one miss is already below 99%.
-# Only the kinds t-24h, t-6h-risk and t-2h count (kind=~"t-.*"); terminal failures count as misses.
+# Counts shp_notification_reminder_sla_total: one outcome per reminder (met or missed). Only the kinds t-24h,
+# t-6h-risk and t-2h count (kind=~"t-.*"). Terminal failures and reminders that never reached the sender count as misses.
 # Routed by `team: platform` (platform/addons/kube-prometheus-stack/values.yaml). Unit test: tests/promtool/.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -18,9 +19,9 @@ spec:
         - alert: ShpReminderOnTimeRatioLow
           expr: |
             (
-            (sum(increase(shp_notification_send_latency_seconds_bucket{service="notification", namespace="shp-apps", kind=~"t-.*", le=~"300(\\.0)?"}[1h])) or vector(0))
+            (sum(increase(shp_notification_reminder_sla_total{service="notification", namespace="shp-apps", kind=~"t-.*", outcome="met"}[1h])) or vector(0))
             /
-            ((sum(increase(shp_notification_send_latency_seconds_count{service="notification", namespace="shp-apps", kind=~"t-.*"}[1h])) or vector(0)) + (sum(increase(shp_notification_send_failed_total{service="notification", namespace="shp-apps", kind=~"t-.*"}[1h])) or vector(0)))
+            (sum(increase(shp_notification_reminder_sla_total{service="notification", namespace="shp-apps", kind=~"t-.*", outcome=~"met|missed"}[1h])) or vector(0))
             ) < 0.99
           for: 10m
           labels:

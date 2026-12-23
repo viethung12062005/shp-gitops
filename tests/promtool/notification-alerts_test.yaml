@@ -6,9 +6,7 @@ tests:
   - name: all on time does not alert
     interval: 1m
     input_series:
-      - series: 'shp_notification_send_latency_seconds_bucket{service="notification",namespace="shp-apps",kind="t-24h",channel="push",le="300.0"}'
-        values: '0+10x90'
-      - series: 'shp_notification_send_latency_seconds_count{service="notification",namespace="shp-apps",kind="t-24h",channel="push"}'
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-24h",outcome="met"}'
         values: '0+10x90'
     alert_rule_test:
       - eval_time: 80m
@@ -17,10 +15,10 @@ tests:
   - name: half late alerts
     interval: 1m
     input_series:
-      - series: 'shp_notification_send_latency_seconds_bucket{service="notification",namespace="shp-apps",kind="t-24h",channel="push",le="300.0"}'
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-24h",outcome="met"}'
         values: '0+5x90'
-      - series: 'shp_notification_send_latency_seconds_count{service="notification",namespace="shp-apps",kind="t-24h",channel="push"}'
-        values: '0+10x90'
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-24h",outcome="missed"}'
+        values: '0+5x90'
     alert_rule_test:
       - eval_time: 80m
         alertname: ShpReminderOnTimeRatioLow
@@ -32,10 +30,28 @@ tests:
               summary: "Fewer than 99% of appointment reminders were sent within 5 minutes (NFR-P8)."
               description: "On-time ratio over the last hour: 50%."
               runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpReminderOnTimeRatioLow.md"
-  - name: a first failure at low volume alerts
+  - name: terminal failures count as misses
     interval: 1m
     input_series:
-      - series: 'shp_notification_send_failed_total{service="notification",namespace="shp-apps",kind="t-2h",channel="sms"}'
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-2h",outcome="met"}'
+        values: '0+9x90'
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-2h",outcome="missed"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ShpReminderOnTimeRatioLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "Fewer than 99% of appointment reminders were sent within 5 minutes (NFR-P8)."
+              description: "On-time ratio over the last hour: 90%."
+              runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpReminderOnTimeRatioLow.md"
+  - name: a first miss at low volume alerts
+    interval: 1m
+    input_series:
+      - series: 'shp_notification_reminder_sla_total{service="notification",namespace="shp-apps",kind="t-2h",outcome="missed"}'
         values: '0x60 1x60'
     alert_rule_test:
       - eval_time: 80m
