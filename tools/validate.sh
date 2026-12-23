@@ -1130,7 +1130,7 @@ bash -n tools/validate.sh || fail=1
 echo "== 3k. Immutable audit copy (GOP-19)"
 shellcheck platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
 bash -n platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
-python3 -I - "$OUT" <<'PY_AUDIT' || fail=1
+python3 -I - "$OUT" <<'PY_AUDIT' || { rc=$?; echo "  FAIL: 3k audit-copy Python check failed (exit $rc)" >&2; fail=1; }
 import os, re, sys, yaml
 out = sys.argv[1]
 def load(name):
@@ -1160,6 +1160,22 @@ try:
     env = normalized["spec"]["containers"][0]["env"]
     if env.count({"name": "VERIFY_FULL_BUCKET", "value": "true"}) != 1: bad.append("verification job must enable full bucket verification")
     else: env.remove({"name": "VERIFY_FULL_BUCKET", "value": "true"})
+    copy_tmp_vol = next((v for v in copy_template["spec"]["volumes"] if v["name"] == "tmp"), {})
+    verify_tmp_vol = next((v for v in normalized["spec"]["volumes"] if v["name"] == "tmp"), {})
+    if copy_tmp_vol.get("emptyDir") != {"sizeLimit": "64Mi"}:
+        bad.append(f"copy job tmp emptyDir must stay 64Mi (got {copy_tmp_vol.get('emptyDir')})")
+    if verify_tmp_vol.get("emptyDir") != {"sizeLimit": "256Mi"}:
+        bad.append(f"verify job tmp emptyDir must be 256Mi disk-backed (got {verify_tmp_vol.get('emptyDir')})")
+    else:
+        verify_tmp_vol["emptyDir"] = copy.deepcopy(copy_tmp_vol["emptyDir"])
+    copy_res = copy_template["spec"]["containers"][0].get("resources")
+    verify_res = normalized["spec"]["containers"][0].get("resources")
+    if copy_res != {"requests": {"cpu": "30m", "memory": "128Mi"}, "limits": {"memory": "512Mi"}}:
+        bad.append(f"copy job resources must stay unchanged (got {copy_res})")
+    if verify_res != {"requests": {"cpu": "30m", "memory": "128Mi"}, "limits": {"memory": "1Gi"}}:
+        bad.append(f"verify job resources must have 1Gi memory limit (got {verify_res})")
+    else:
+        normalized["spec"]["containers"][0]["resources"] = copy.deepcopy(copy_res)
     if normalized != copy_template: bad.append("verification job pod must match copy job pod")
     if job.get("schedule") != "*/10 * * * *" or job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect schedule or concurrency")
     pod = job["jobTemplate"]["spec"]["template"]["spec"]
@@ -1215,58 +1231,154 @@ try:
         else:
             bad.append("full verification accepted a tampered or forked chain")
     # Exercise bounded parallel reads in verify_full_bucket (OBS-12): multi-instance chain + negative cases.
-    import threading, time
-    multi = {}
-    for inst in ("node-a", "node-b"):
-        prev_k, prev_h = None, "0" * 64
-        for seq in (1, 2, 3):
-            k = f"v1/2026/01/01/00/{inst}-{seq}.ndjson"
-            b = batch(prev_k, prev_h)
-            multi[k] = b
-            prev_k, prev_h = k, b[1]["batchhash"]
-    lock = threading.Lock()
-    inflight, peak, seen = 0, 0, []
-    def parallel_fetch(key):
-        nonlocal inflight, peak
-        with lock:
-            inflight += 1
-            if inflight > peak: peak = inflight
-            seen.append(key)
-        time.sleep(0.01)
-        try:
-            return multi[key]
-        finally:
+    import tempfile, threading, time
+    def check_parallel_verify():
+        multi = {}
+        for inst in ("node-a", "node-b"):
+            prev_k, prev_h = None, "0" * 64
+            for seq in (1, 2, 3):
+                k = f"v1/2026/01/01/00/{inst}-{seq}.ndjson"
+                b = batch(prev_k, prev_h)
+                multi[k] = b
+                prev_k, prev_h = k, b[1]["batchhash"]
+        lock = threading.Lock()
+        inflight, peak, seen = 0, 0, []
+        def parallel_fetch(key):
+            nonlocal inflight, peak
             with lock:
-                inflight -= 1
-    namespace["verify_full_bucket"](multi, parallel_fetch, max_workers=3)
-    if sorted(seen) != sorted(multi) or len(seen) != len(multi):
-        bad.append("parallel full verification did not read every batch exactly once")
-    if peak < 1 or peak > 3:
-        bad.append(f"parallel full verification exceeded max_workers=3 (peak={peak})")
-    try:
-        namespace["verify_full_bucket"](multi, multi.__getitem__, max_workers=0)
-    except ValueError:
-        pass
-    else:
-        bad.append("verify_full_bucket accepted max_workers=0")
-    corrupt_mid = dict(multi)
-    mid_key = "v1/2026/01/01/00/node-a-2.ndjson"
-    corrupt_mid[mid_key] = (multi[mid_key][0] + b"tampered", multi[mid_key][1])
-    try:
-        namespace["verify_full_bucket"](corrupt_mid, corrupt_mid.__getitem__, max_workers=3)
-    except (RuntimeError, ValueError):
-        pass
-    else:
-        bad.append("parallel full verification accepted a corrupt mid-chain batch")
-    broken_link = dict(multi)
-    tail_key = "v1/2026/01/01/00/node-b-3.ndjson"
-    broken_link[tail_key] = batch("v1/2026/01/01/00/node-b-2.ndjson", "e" * 64)
-    try:
-        namespace["verify_full_bucket"](broken_link, broken_link.__getitem__, max_workers=3)
-    except (RuntimeError, ValueError):
-        pass
-    else:
-        bad.append("parallel full verification accepted a broken hash link")
+                inflight += 1
+                if inflight > peak: peak = inflight
+                seen.append(key)
+            time.sleep(0.01)
+            try:
+                return multi[key]
+            finally:
+                with lock:
+                    inflight -= 1
+        namespace["verify_full_bucket"](multi, parallel_fetch, max_workers=3)
+        if sorted(seen) != sorted(multi) or len(seen) != len(multi):
+            bad.append("parallel full verification did not read every batch exactly once")
+        if peak < 1 or peak > 3:
+            bad.append(f"parallel full verification exceeded max_workers=3 (peak={peak})")
+        try:
+            namespace["verify_full_bucket"](multi, multi.__getitem__, max_workers=0)
+        except ValueError:
+            pass
+        else:
+            bad.append("verify_full_bucket accepted max_workers=0")
+        # Integrity negative cases: corrupt mid-chain, broken hash link, missing middle batch,
+        # wrong order, truncated batch, wrong genesis, failed download.
+        corrupt_mid = dict(multi)
+        mid_key = "v1/2026/01/01/00/node-a-2.ndjson"
+        corrupt_mid[mid_key] = (multi[mid_key][0] + b"tampered", multi[mid_key][1])
+        missing_mid = {k: v for k, v in multi.items() if k != mid_key}
+        broken_link = dict(multi)
+        tail_key = "v1/2026/01/01/00/node-b-3.ndjson"
+        broken_link[tail_key] = batch("v1/2026/01/01/00/node-b-2.ndjson", "e" * 64)
+        truncated = dict(multi)
+        truncated[mid_key] = (multi[mid_key][0][:-1], multi[mid_key][1])
+        wrong_genesis = dict(multi)
+        gen_key = "v1/2026/01/01/00/node-a-1.ndjson"
+        wrong_genesis[gen_key] = batch(None, "1" * 64)
+        wrong_order = dict(multi)
+        wrong_order["v1/2026/01/01/00/node-a-2.ndjson"], wrong_order["v1/2026/01/01/00/node-a-3.ndjson"] = (
+            multi["v1/2026/01/01/00/node-a-3.ndjson"], multi["v1/2026/01/01/00/node-a-2.ndjson"],
+        )
+        for label, case in (
+            ("corrupt mid-chain", corrupt_mid),
+            ("missing middle batch", missing_mid),
+            ("broken hash link", broken_link),
+            ("truncated batch", truncated),
+            ("wrong genesis", wrong_genesis),
+            ("wrong order", wrong_order),
+        ):
+            try:
+                namespace["verify_full_bucket"](case, case.__getitem__, max_workers=3)
+            except (RuntimeError, ValueError):
+                pass
+            else:
+                bad.append(f"parallel full verification accepted {label}")
+        def failing_fetch(key):
+            if key == mid_key:
+                raise RuntimeError("simulated download failure")
+            return multi[key]
+        try:
+            namespace["verify_full_bucket"](multi, failing_fetch, max_workers=3)
+        except RuntimeError:
+            pass
+        else:
+            bad.append("parallel full verification accepted a failed download")
+    check_parallel_verify()
+    # Regression test: temp-space bound with maximum-size (5,000-record) batches and 4 workers.
+    def check_temp_space_bound():
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * 3450}).encode() + b"\n"
+        body = rec * 5000
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as tmp_root:
+            keys, meta_map = [], {}
+            prev_k, prev_h = None, "0" * 64
+            max_batch_bytes = 0
+            for seq in range(1, 7):
+                k = f"v1/2026/01/01/00/maxnode-{seq}.ndjson"
+                hdr = json.dumps({"type": "batch-header", "prevBatch": prev_k, "prevHash": prev_h, "count": 5000}).encode() + b"\n"
+                h = hashlib.sha256(prev_h.encode() + body).hexdigest()
+                p = os.path.join(src_dir, f"{seq}.ndjson")
+                with open(p, "wb") as bf:
+                    bf.write(hdr)
+                    bf.write(body)
+                sz = os.path.getsize(p)
+                if sz > max_batch_bytes: max_batch_bytes = sz
+                keys.append(k)
+                meta_map[k] = (p, h)
+                prev_k, prev_h = k, h
+            del body
+            lock = threading.Lock()
+            peak_files, peak_bytes = 0, 0
+            def sample_dir(d):
+                nonlocal peak_files, peak_bytes
+                count, total = 0, 0
+                for e in os.scandir(d):
+                    try:
+                        if e.is_file():
+                            total += e.stat().st_size
+                            count += 1
+                    except FileNotFoundError:
+                        pass
+                with lock:
+                    if count > peak_files: peak_files = count
+                    if total > peak_bytes: peak_bytes = total
+            def fake_aws_get(endpoint, *args, **kwargs):
+                assert args[0] == "get-object"
+                key = args[args.index("--key") + 1]
+                dst = args[-1]
+                src_p, h = meta_map[key]
+                with open(src_p, "rb") as sf, open(dst, "wb") as df:
+                    while True:
+                        chunk = sf.read(1048576)
+                        if not chunk: break
+                        df.write(chunk)
+                sample_dir(os.path.dirname(dst))
+                time.sleep(0.02)
+                sample_dir(os.path.dirname(dst))
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"Metadata": {"batchhash": h}}), stderr="")
+            orig_mkdtemp = tempfile.mkdtemp
+            created_dirs = []
+            def track_mkdtemp(suffix=None, prefix=None, dir=None):
+                d = orig_mkdtemp(suffix=suffix, prefix=prefix, dir=tmp_root)
+                created_dirs.append(d)
+                return d
+            with patch.dict(os.environ, {"S3_ENDPOINT": "test", "S3_BUCKET": "test", "AZURE_STORAGE_ACCOUNT": "test", "VERIFY_FULL_BUCKET": "true"}), \
+                 patch.object(tempfile, "mkdtemp", side_effect=track_mkdtemp), \
+                 patch.dict(namespace, {"list_s3_keys": lambda *a: set(keys), "aws": fake_aws_get}):
+                namespace["main"]()
+            if peak_files < 1 or peak_files > 4:
+                bad.append(f"verify temp files exceeded worker count 4 (peak_files={peak_files})")
+            if peak_bytes > 4 * max_batch_bytes or peak_bytes >= 256 * 1024 * 1024:
+                bad.append(f"verify peak temp bytes exceeded bound (peak_bytes={peak_bytes}, limit=256Mi)")
+            if any(os.path.exists(d) and os.listdir(d) for d in created_dirs) or os.listdir(tmp_root):
+                bad.append("verify left temporary batch files behind after completion")
+    check_temp_space_bound()
     # Run the copy loop with a reversed backlog and record storage operations.
     from unittest.mock import patch
     from types import SimpleNamespace

@@ -77,8 +77,8 @@ def s3_fetch_batch(endpoint, bucket, key, tmp_file):
 def validate(data, metadata):
     if not data.endswith(b"\n"):
         raise ValueError("missing final newline")
-    lines = data.split(b"\n")
-    header = json.loads(lines[0])
+    first_nl = data.find(b"\n")
+    header = json.loads(data[:first_nl])
     if not isinstance(header, dict):
         raise ValueError("invalid header")
     prev = header.get("prevBatch")
@@ -88,11 +88,19 @@ def validate(data, metadata):
             or not hex_pattern.fullmatch(prev_hash) or type(count) is not int or count < 0
             or (prev is not None and (not isinstance(prev, str) or not path_pattern.fullmatch(prev)))):
         raise ValueError("invalid header")
-    if len(lines) - 2 != count:
+    pos = first_nl + 1
+    end = len(data)
+    seen = 0
+    while pos < end:
+        nl = data.find(b"\n", pos)
+        json.loads(data[pos:nl])
+        seen += 1
+        pos = nl + 1
+    if seen != count:
         raise ValueError("count mismatch")
-    for line in lines[1:-1]:
-        json.loads(line)
-    digest = hashlib.sha256(prev_hash.encode("utf-8") + b"\n".join(lines[1:])).hexdigest()
+    hasher = hashlib.sha256(prev_hash.encode("utf-8"))
+    hasher.update(memoryview(data)[first_nl + 1:])
+    digest = hasher.hexdigest()
     normalized = {k.lower(): str(v).lower() for k, v in (metadata or {}).items()}
     if normalized.get("batchhash") != digest:
         raise ValueError("hash mismatch")
@@ -246,6 +254,8 @@ def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WO
             prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
         except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
             raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        finally:
+            del raw_bytes
         return prev, prev_hash, batch_hash
 
     ordered_items = []
@@ -271,11 +281,11 @@ def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WO
         expected_prev_hash = None
         while pending:
             instance, seq, key, future = pending.popleft()
+            prev, prev_hash, batch_hash = future.result()
             nxt = next(it, None)
             if nxt is not None:
                 n_inst, n_seq, n_key = nxt
                 pending.append((n_inst, n_seq, n_key, executor.submit(fetch_and_validate, n_key)))
-            prev, prev_hash, batch_hash = future.result()
             if instance != current_instance:
                 current_instance = instance
                 expected_prev_seq = None
