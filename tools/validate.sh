@@ -129,6 +129,8 @@ for missing in 0 1 2 3 4; do
   if helm template "${AUDIT_COPY_DEFAULTS[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with ${AUDIT_FIELDS[$missing]%%=*} empty"; fail=1; fi
 done
 if helm template "${AUDIT_COPY[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
+if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=7200 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds >= 7200"; fail=1; fi
+if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=0 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds <= 0"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
 CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
 helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }
@@ -1144,6 +1146,11 @@ try:
     job = jobs["audit-immutable-copy"]["spec"]
     verify_job = jobs["audit-immutable-verify"]["spec"]
     if verify_job.get("schedule") != "0 3 * * *" or verify_job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect verification schedule or concurrency")
+    copy_deadline = job["jobTemplate"]["spec"].get("activeDeadlineSeconds")
+    verify_deadline = verify_job["jobTemplate"]["spec"].get("activeDeadlineSeconds")
+    if copy_deadline != 540: bad.append(f"copy job activeDeadlineSeconds must stay 540 (got {copy_deadline})")
+    if not (isinstance(verify_deadline, int) and verify_deadline == 3600 and 0 < verify_deadline < 7200):
+        bad.append(f"verify job activeDeadlineSeconds must default to 3600 and stay below 7200 (got {verify_deadline})")
     copy_template = job["jobTemplate"]["spec"]["template"]
     verify_template = verify_job["jobTemplate"]["spec"]["template"]
     import copy
@@ -1205,6 +1212,59 @@ try:
             pass
         else:
             bad.append("full verification accepted a tampered or forked chain")
+    # Exercise bounded parallel reads in verify_full_bucket (OBS-12): multi-instance chain + negative cases.
+    import threading, time
+    multi = {}
+    for inst in ("node-a", "node-b"):
+        prev_k, prev_h = None, "0" * 64
+        for seq in (1, 2, 3):
+            k = f"v1/2026/01/01/00/{inst}-{seq}.ndjson"
+            b = batch(prev_k, prev_h)
+            multi[k] = b
+            prev_k, prev_h = k, b[1]["batchhash"]
+    lock = threading.Lock()
+    inflight, peak, seen = 0, 0, []
+    def parallel_fetch(key):
+        nonlocal inflight, peak
+        with lock:
+            inflight += 1
+            if inflight > peak: peak = inflight
+            seen.append(key)
+        time.sleep(0.01)
+        try:
+            return multi[key]
+        finally:
+            with lock:
+                inflight -= 1
+    namespace["verify_full_bucket"](multi, parallel_fetch, max_workers=3)
+    if sorted(seen) != sorted(multi) or len(seen) != len(multi):
+        bad.append("parallel full verification did not read every batch exactly once")
+    if peak < 1 or peak > 3:
+        bad.append(f"parallel full verification exceeded max_workers=3 (peak={peak})")
+    try:
+        namespace["verify_full_bucket"](multi, multi.__getitem__, max_workers=0)
+    except ValueError:
+        pass
+    else:
+        bad.append("verify_full_bucket accepted max_workers=0")
+    corrupt_mid = dict(multi)
+    mid_key = "v1/2026/01/01/00/node-a-2.ndjson"
+    corrupt_mid[mid_key] = (multi[mid_key][0] + b"tampered", multi[mid_key][1])
+    try:
+        namespace["verify_full_bucket"](corrupt_mid, corrupt_mid.__getitem__, max_workers=3)
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        bad.append("parallel full verification accepted a corrupt mid-chain batch")
+    broken_link = dict(multi)
+    tail_key = "v1/2026/01/01/00/node-b-3.ndjson"
+    broken_link[tail_key] = batch("v1/2026/01/01/00/node-b-2.ndjson", "e" * 64)
+    try:
+        namespace["verify_full_bucket"](broken_link, broken_link.__getitem__, max_workers=3)
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        bad.append("parallel full verification accepted a broken hash link")
     # Run the copy loop with a reversed backlog and record storage operations.
     from unittest.mock import patch
     from types import SimpleNamespace

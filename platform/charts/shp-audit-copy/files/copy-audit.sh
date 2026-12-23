@@ -2,6 +2,8 @@
 set -euo pipefail
 # The image supplies Python 3, Azure CLI and AWS CLI; credentials come from the environment.
 exec python3 - <<'PYTHON'
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+DEFAULT_VERIFY_WORKERS = 4
 path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/([^/]+)-(\d+)\.ndjson\Z")
 hex_pattern = re.compile(r"[0-9a-fA-F]{64}\Z")
 
@@ -62,10 +65,14 @@ def s3_head_batchhash(endpoint, bucket, key):
     return normalized.get("batchhash")
 
 def s3_fetch_batch(endpoint, bucket, key, tmp_file):
-    info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
-    aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file)
+    stdout = aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file).stdout
+    info = json.loads(stdout) if stdout.strip() else {}
+    metadata = info.get("Metadata")
+    if not metadata:
+        head = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
+        metadata = head.get("Metadata")
     with open(tmp_file, "rb") as stream:
-        return stream.read(), info.get("Metadata")
+        return stream.read(), metadata
 
 def validate(data, metadata):
     if not data.endswith(b"\n"):
@@ -222,7 +229,9 @@ def verify_existing_genesis(existing_keys, fetch_batch):
                     f"follows {prev_key} (sequence={prev_seq})"
                 )
 
-def verify_full_bucket(existing_keys, fetch_batch):
+def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WORKERS):
+    if max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers}")
     existing_keys = set(existing_keys or ())
     if not existing_keys:
         return
@@ -230,17 +239,48 @@ def verify_full_bucket(existing_keys, fetch_batch):
     for key in existing_keys:
         instance, seq = parse_batch_path(key)
         by_instance.setdefault(instance, []).append((seq, key))
+
+    def fetch_and_validate(key):
+        raw_bytes, metadata = fetch_batch(key)
+        try:
+            prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
+        except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        return prev, prev_hash, batch_hash
+
+    ordered_items = []
     for instance in sorted(by_instance):
         items = sorted(by_instance[instance], key=lambda item: (item[0], item[1]))
+        for seq, key in items:
+            ordered_items.append((instance, seq, key))
+
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    pending = deque()
+    it = iter(ordered_items)
+    try:
+        for _ in range(max_workers):
+            nxt = next(it, None)
+            if nxt is None:
+                break
+            inst, seq, key = nxt
+            pending.append((inst, seq, key, executor.submit(fetch_and_validate, key)))
+
+        current_instance = None
         expected_prev_seq = None
         expected_prev_key = None
         expected_prev_hash = None
-        for seq, key in items:
-            raw_bytes, metadata = fetch_batch(key)
-            try:
-                prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
-            except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
-                raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        while pending:
+            instance, seq, key, future = pending.popleft()
+            nxt = next(it, None)
+            if nxt is not None:
+                n_inst, n_seq, n_key = nxt
+                pending.append((n_inst, n_seq, n_key, executor.submit(fetch_and_validate, n_key)))
+            prev, prev_hash, batch_hash = future.result()
+            if instance != current_instance:
+                current_instance = instance
+                expected_prev_seq = None
+                expected_prev_key = None
+                expected_prev_hash = None
             if expected_prev_key is None:
                 if prev is not None:
                     raise RuntimeError(
@@ -269,6 +309,8 @@ def verify_full_bucket(existing_keys, fetch_batch):
             expected_prev_seq = seq
             expected_prev_key = key
             expected_prev_hash = batch_hash.lower()
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
 
 def main():
     endpoint = os.environ["S3_ENDPOINT"]
@@ -283,8 +325,15 @@ def main():
     existing_s3_keys = list_s3_keys(endpoint, bucket)
     with tempfile.TemporaryDirectory() as tmp:
         stage_path = os.path.join(tmp, "batch")
+        def fetch_batch(key):
+            fd, path = tempfile.mkstemp(prefix="batch-", dir=tmp)
+            os.close(fd)
+            try:
+                return s3_fetch_batch(endpoint, bucket, key, path)
+            finally:
+                if os.path.exists(path):
+                    os.remove(path)
         if existing_s3_keys:
-            fetch_batch = lambda key: s3_fetch_batch(endpoint, bucket, key, stage_path)
             if verify_full_enabled:
                 verify_full_bucket(existing_s3_keys, fetch_batch)
                 print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")

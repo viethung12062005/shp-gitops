@@ -18,7 +18,7 @@ spec:
     spec:
       ttlSecondsAfterFinished: 86400   # a recovered failure stops firing KubeJobFailed after 24 h
       backoffLimit: 0
-      activeDeadlineSeconds: 540
+      activeDeadlineSeconds: {{ if $verify }}{{ if not (kindIs "invalid" $.Values.verifyActiveDeadlineSeconds) }}{{ int $.Values.verifyActiveDeadlineSeconds }}{{ else }}3600{{ end }}{{ else }}540{{ end }}
       template:
         metadata:
           labels: {{- include "shp-audit-copy.labels" $ | nindent 12 }}
