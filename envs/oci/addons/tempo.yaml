@@ -1,7 +1,9 @@
-# Tempo single binary on the OCI VM: local block storage, 3 days (grafana-community/tempo).
+# Tempo single binary on the OCI VM: local block storage, 1 day (grafana-community/tempo).
 # Sizes: oci-k3d-runtime.md section 5 (estimated). Plain HTTP inside the cluster until GOP-23.
 tempo:
-  retention: 72h
+  # At 1.5M spans/day, 2Gi allows ~1432 bytes/span before WAL and compaction overhead.
+  # At 72h that falls to ~477 bytes/span. Measure actual occupancy after recovery.
+  retention: 24h
   reportingEnabled: false
   # The collector sends OTLP. The chart's Jaeger receivers stay (its templates fail without them) and are unused.
   receivers:
@@ -10,8 +12,33 @@ tempo:
         grpc: { endpoint: "0.0.0.0:4317" }
         http: { endpoint: "0.0.0.0:4318" }
   resources:
-    requests: { cpu: 50m, memory: 256Mi }
-    limits: { memory: 512Mi }
+    requests: { cpu: 50m, memory: 512Mi }
+    limits: { memory: 1536Mi }
+  # Allow replay to finish before liveness restarts the process. Readiness still gates traffic.
+  livenessProbe:
+    initialDelaySeconds: 300
+  # 3x the previous limit for WAL replay; reserve 384Mi above the Go soft memory limit.
+  extraEnv:
+    - { name: GOMEMLIMIT, value: "1152MiB" }
+  # Tempo 3.1 uses live_store rather than ingester. Bound each WAL block and live trace memory.
+  liveStore:
+    max_block_bytes: 16777216
+    max_block_duration: 30s
+    max_live_traces_bytes: 67108864
+    complete_block_concurrency: 1
+  backendScheduler:
+    provider:
+      compaction:
+        compaction:
+          max_block_bytes: 134217728
+  overrides:
+    defaults:
+      ingestion:
+        rate_limit_bytes: 1048576
+        burst_size_bytes: 4194304
+        max_traces_per_user: 10000
+      global:
+        max_bytes_per_trace: 5242880
 persistence:
   enabled: true
   storageClassName: local-path

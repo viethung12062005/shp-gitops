@@ -272,7 +272,12 @@ else:
     loki = next(yaml.safe_load(d["data"]["config.yaml"]) for d in rendered["loki"] if d["kind"] == "ConfigMap" and "config.yaml" in d.get("data", {}))
     if loki["limits_config"]["retention_period"] != "72h" or not loki["compactor"]["retention_enabled"]: bad.append("Loki does not delete after 72h")
     tempo = next(yaml.safe_load(d["data"]["tempo.yaml"]) for d in rendered["tempo"] if d["kind"] == "ConfigMap" and "tempo.yaml" in d.get("data", {}))
-    if tempo["backend_worker"]["compaction"]["block_retention"] != "72h": bad.append("Tempo block retention is not 72h")
+    if tempo["backend_worker"]["compaction"]["block_retention"] != "24h": bad.append("Tempo block retention is not 24h")
+    if tempo["live_store"]["max_block_bytes"] != 16777216 or tempo["live_store"]["max_live_traces_bytes"] != 67108864:
+        bad.append("Tempo WAL block or live trace memory bound missing")
+    tempo_container = next(d["spec"]["template"]["spec"]["containers"][0] for d in rendered["tempo"] if d["kind"] == "StatefulSet")
+    if not any(e.get("name") == "GOMEMLIMIT" and e.get("value") == "1152MiB" for e in tempo_container.get("env", [])):
+        bad.append("Tempo GOMEMLIMIT is not 1152MiB")
     grafana = [c for d in rendered["kube-prometheus-stack"] if d["kind"] == "Deployment" and d["metadata"]["name"].endswith("grafana")
                for c in d["spec"]["template"]["spec"]["containers"]]
     refs = {e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") for c in grafana for e in c.get("env", [])}
@@ -308,7 +313,7 @@ else:
     for name, value in sorted(sizes.items()):
         print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
     expected = {"/Prometheus": ("100m", "1024Mi", "1536Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
-                "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "256Mi", "512Mi"),
+                "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "512Mi", "1536Mi"),
                 "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "192Mi", "384Mi"),
                 "/grafana-sc-dashboard": ("10m", "64Mi", "128Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
                 "/node-exporter": ("10m", "32Mi", "64Mi")}
@@ -316,6 +321,10 @@ else:
         found = [v for k, v in sizes.items() if k.endswith(suffix)]
         if found != [want]: bad.append(f"size of {suffix[1:]}: rendered {found}, expected {want}")
     relay = next(yaml.safe_load(d["data"]["relay"]) for d in rendered["opentelemetry-collector"] if d["kind"] == "ConfigMap")
+    if "filter/probes" not in relay["service"]["pipelines"]["traces"]["processors"]:
+        bad.append("Tempo export does not filter probe spans")
+    if any("filter/probes" in relay["service"]["pipelines"][signal]["processors"] for signal in ("logs", "metrics")):
+        bad.append("Probe filter must only process traces")
     print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
     # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
     config = yaml.safe_load(open("envs/oci/addons/opentelemetry-collector.yaml"))["config"]
@@ -336,7 +345,7 @@ else:
     if "file_log" not in str(logs["logs"]["receivers"]) and "filelog" not in str(logs["logs"]["receivers"]): bad.append("pod log files are not collected")
     for signal in ("logs", "traces"):
         if "transform/redact" not in logs[signal]["processors"]: bad.append(f"{signal} pipeline does not redact")
-print("  " + ("\n  ".join(bad) if bad else "ok: 4 charts rendered; retention 3 days; Grafana admin from a Secret; redaction masks the synthetic values"))
+print("  " + ("\n  ".join(bad) if bad else "ok: 4 charts rendered; Tempo retention 24h; Grafana admin from a Secret; redaction masks the synthetic values"))
 sys.exit(1 if bad else 0)
 PY
 

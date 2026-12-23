@@ -16,11 +16,22 @@ config:
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
     batch: {}
+    # Drop only known probe and scrape spans (liveness, readiness, startup, metrics), including the legacy HTTP
+    # semantic conventions. Conditions use unqualified attributes[...] paths under traces.span.
+    filter/probes:
+      error_mode: ignore
+      traces:
+        span:
+          - 'IsMatch(attributes["url.path"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?$")'
+          - 'IsMatch(attributes["http.target"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(attributes["http.route"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?$")'
+          - 'IsMatch(attributes["http.url"], "^https?://[^/]+/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(attributes["url.full"], "^https?://[^/]+/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
   exporters:
     azuremonitor:
       connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
   service:
     pipelines:
-      traces: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }
+      traces: { receivers: [otlp], processors: [memory_limiter, filter/probes, batch], exporters: [azuremonitor] }
       metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }
       logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor] }

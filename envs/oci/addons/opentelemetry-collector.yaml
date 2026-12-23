@@ -42,6 +42,17 @@ config:
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
     batch: {}
+    # Drop only known probe and scrape spans (liveness, readiness, startup, metrics), including the legacy HTTP
+    # semantic conventions. Conditions use unqualified attributes[...] paths under traces.span.
+    filter/probes:
+      error_mode: ignore
+      traces:
+        span:
+          - 'IsMatch(attributes["url.path"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?$")'
+          - 'IsMatch(attributes["http.target"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(attributes["http.route"], "^/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?$")'
+          - 'IsMatch(attributes["http.url"], "^https?://[^/]+/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
+          - 'IsMatch(attributes["url.full"], "^https?://[^/]+/((actuator|idp)/)?(health(/(live|ready|liveness|readiness|startup))?|healthz|livez|readyz|startupz|prometheus|metrics)/?([?].*)?$")'
     # 1. Drop attributes with a sensitive key. 2. Mask patterns (the same as the services' PiiMaskingConverter, without
     # UUIDs and dates, which would destroy record ids and timestamps in the log line).
     transform/redact:
@@ -77,7 +88,7 @@ config:
     pipelines:
       traces:
         receivers: [otlp]
-        processors: [memory_limiter, transform/redact, batch]
+        processors: [memory_limiter, filter/probes, transform/redact, batch]
         exporters: [otlp/tempo]
       metrics:
         receivers: [otlp]

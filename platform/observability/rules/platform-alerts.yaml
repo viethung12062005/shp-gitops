@@ -121,3 +121,34 @@ spec:
             description: >-
               The cluster has drifted from main for project {{ $labels.project }}. Check whether a sync
               failed (resource error) or self-heal is disabled for this application.
+
+    - name: shp-break-glass
+      interval: 30s
+      rules:
+        # Clinical BreakGlassController.start returns 201 only after the session is persisted.
+        # Micrometer creates the tagged counter lazily, so a new pod's first grant is a series that starts at 1.
+        # Two ways to fire:
+        #  1. the counter increased in the last 5 minutes (a later grant, or a counter reset that is seen as an increase);
+        #  2. a series with a value above 0 that has no sample older than 5 minutes AND no sample in the last 3 days
+        #     (a new series: a new pod, or a first grant after a pod restart). A scrape gap or a Prometheus outage
+        #     leaves older samples inside the 3 day retention, so an old grant does not fire again.
+        # Known limit: a container restarted inside the same pod keeps its older series, so only case 1 catches its
+        # first grant. The app should register the counter at 0 at startup to close that gap.
+        - alert: ShpBreakGlassGranted
+          expr: |
+            sum(
+              increase(http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"}[5m]) > 0
+              or
+              (
+                http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"} > 0
+                unless
+                count_over_time(http_server_requests_seconds_count{namespace="shp-apps",service="clinical",uri="/api/v1/clinical/break-glass",method="POST",status="201"}[3d] offset 5m)
+              )
+            ) > 0
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Emergency access granted in clinical service."
+            description: "Review the break-glass audit record with the DPO."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/break-glass-review.md"
