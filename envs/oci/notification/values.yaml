@@ -2,7 +2,7 @@
 nameOverride: notification
 image:
   repository: ghcr.io/viethung12062005/shp-notification
-  digest: "sha256:2f475614057f8294366d58e65c35e21f06a1fdf3678503e139fb32d3c68a2658"
+  digest: "sha256:28e46616e7cee47be9549a97f65d20e6b25f8e998a2bf4cf694c6fac5b06d1de"
 env:
   OTEL_SERVICE_NAME: notification
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
