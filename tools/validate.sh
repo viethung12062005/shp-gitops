@@ -129,6 +129,8 @@ for missing in 0 1 2 3 4; do
   if helm template "${AUDIT_COPY_DEFAULTS[@]}" "${sets[@]}" >/dev/null 2>&1; then echo "  audit-copy renders with ${AUDIT_FIELDS[$missing]%%=*} empty"; fail=1; fi
 done
 if helm template "${AUDIT_COPY[@]}" --set image.digest=invalid >/dev/null 2>&1; then echo "  audit-copy renders with an invalid digest"; fail=1; fi
+if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=7200 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds >= 7200"; fail=1; fi
+if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=0 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds <= 0"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
 CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
 helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }
@@ -507,6 +509,8 @@ for path in ("platform/charts/shp-keycloak/files/realm-shp.json", "platform/char
     if re.search(r'"credentials"\s*:\s*\[', text): problems.append(f"{path}: credentials")
     if realm.get("realm") != "shp": problems.append(f"{path}: realm name")
     if path.endswith("realm-shp-oci.json"):
+        if realm.get("ssoSessionIdleTimeout") != 1800 or realm.get("ssoSessionMaxLifespan") != 36000:
+            problems.append(f"{path}: ssoSessionIdleTimeout/ssoSessionMaxLifespan must be pinned to 1800/36000 (NFR-SEC14)")
         for c in realm.get("clients", []):
             if c.get("clientId", "").startswith("svc-") or c.get("clientId") == "shp-api":
                 if c.get("clientAuthenticatorType") != "client-secret" or not str(c.get("secret", "")).startswith("${SHP_OIDC_SECRET_"):
@@ -1135,7 +1139,7 @@ bash -n tools/validate.sh || fail=1
 echo "== 3k. Immutable audit copy (GOP-19)"
 shellcheck platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
 bash -n platform/charts/shp-audit-copy/files/copy-audit.sh || fail=1
-python3 -I - "$OUT" <<'PY_AUDIT' || fail=1
+python3 -I - "$OUT" <<'PY_AUDIT' || { rc=$?; echo "  FAIL: 3k audit-copy Python check failed (exit $rc)" >&2; fail=1; }
 import os, re, sys, yaml
 out = sys.argv[1]
 def load(name):
@@ -1153,6 +1157,11 @@ try:
     job = jobs["audit-immutable-copy"]["spec"]
     verify_job = jobs["audit-immutable-verify"]["spec"]
     if verify_job.get("schedule") != "0 3 * * *" or verify_job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect verification schedule or concurrency")
+    copy_deadline = job["jobTemplate"]["spec"].get("activeDeadlineSeconds")
+    verify_deadline = verify_job["jobTemplate"]["spec"].get("activeDeadlineSeconds")
+    if copy_deadline != 540: bad.append(f"copy job activeDeadlineSeconds must stay 540 (got {copy_deadline})")
+    if not (isinstance(verify_deadline, int) and verify_deadline == 3600 and 0 < verify_deadline < 7200):
+        bad.append(f"verify job activeDeadlineSeconds must default to 3600 and stay below 7200 (got {verify_deadline})")
     copy_template = job["jobTemplate"]["spec"]["template"]
     verify_template = verify_job["jobTemplate"]["spec"]["template"]
     import copy
@@ -1160,6 +1169,20 @@ try:
     env = normalized["spec"]["containers"][0]["env"]
     if env.count({"name": "VERIFY_FULL_BUCKET", "value": "true"}) != 1: bad.append("verification job must enable full bucket verification")
     else: env.remove({"name": "VERIFY_FULL_BUCKET", "value": "true"})
+    copy_tmp_vol = next((v for v in copy_template["spec"]["volumes"] if v["name"] == "tmp"), {})
+    verify_tmp_vol = next((v for v in normalized["spec"]["volumes"] if v["name"] == "tmp"), {})
+    if copy_tmp_vol.get("emptyDir") != {"sizeLimit": "64Mi"}:
+        bad.append(f"copy job tmp emptyDir must stay 64Mi (got {copy_tmp_vol.get('emptyDir')})")
+    if verify_tmp_vol.get("emptyDir") != {"sizeLimit": "64Mi"}:
+        bad.append(f"verify job tmp emptyDir must stay 64Mi (got {verify_tmp_vol.get('emptyDir')})")
+    copy_res = copy_template["spec"]["containers"][0].get("resources")
+    verify_res = normalized["spec"]["containers"][0].get("resources")
+    if copy_res != {"requests": {"cpu": "30m", "memory": "128Mi"}, "limits": {"memory": "512Mi"}}:
+        bad.append(f"copy job resources must stay unchanged (got {copy_res})")
+    if verify_res != {"requests": {"cpu": "30m", "memory": "128Mi"}, "limits": {"memory": "1Gi"}}:
+        bad.append(f"verify job resources must have 1Gi memory limit (got {verify_res})")
+    else:
+        normalized["spec"]["containers"][0]["resources"] = copy.deepcopy(copy_res)
     if normalized != copy_template: bad.append("verification job pod must match copy job pod")
     if job.get("schedule") != "*/10 * * * *" or job.get("concurrencyPolicy") != "Forbid": bad.append("incorrect schedule or concurrency")
     pod = job["jobTemplate"]["spec"]["template"]["spec"]
@@ -1214,6 +1237,489 @@ try:
             pass
         else:
             bad.append("full verification accepted a tampered or forked chain")
+    # Exercise bounded parallel reads in verify_full_bucket (OBS-12): multi-instance chain + negative cases.
+    import tempfile, threading, time
+    def check_parallel_verify():
+        multi = {}
+        for inst in ("node-a", "node-b"):
+            prev_k, prev_h = None, "0" * 64
+            for seq in (1, 2, 3):
+                k = f"v1/2026/01/01/00/{inst}-{seq}.ndjson"
+                b = batch(prev_k, prev_h)
+                multi[k] = b
+                prev_k, prev_h = k, b[1]["batchhash"]
+        lock = threading.Lock()
+        inflight, peak, seen = 0, 0, []
+        def parallel_fetch(key):
+            nonlocal inflight, peak
+            with lock:
+                inflight += 1
+                if inflight > peak: peak = inflight
+                seen.append(key)
+            time.sleep(0.01)
+            try:
+                return multi[key]
+            finally:
+                with lock:
+                    inflight -= 1
+        namespace["verify_full_bucket"](multi, parallel_fetch, max_workers=3)
+        if sorted(seen) != sorted(multi) or len(seen) != len(multi):
+            bad.append("parallel full verification did not read every batch exactly once")
+        if peak < 1 or peak > 3:
+            bad.append(f"parallel full verification exceeded max_workers=3 (peak={peak})")
+        try:
+            namespace["verify_full_bucket"](multi, multi.__getitem__, max_workers=0)
+        except ValueError:
+            pass
+        else:
+            bad.append("verify_full_bucket accepted max_workers=0")
+        # Integrity negative cases: corrupt mid-chain, broken hash link, missing middle batch,
+        # wrong order, truncated batch, wrong genesis, failed download.
+        corrupt_mid = dict(multi)
+        mid_key = "v1/2026/01/01/00/node-a-2.ndjson"
+        corrupt_mid[mid_key] = (multi[mid_key][0] + b"tampered", multi[mid_key][1])
+        missing_mid = {k: v for k, v in multi.items() if k != mid_key}
+        broken_link = dict(multi)
+        tail_key = "v1/2026/01/01/00/node-b-3.ndjson"
+        broken_link[tail_key] = batch("v1/2026/01/01/00/node-b-2.ndjson", "e" * 64)
+        truncated = dict(multi)
+        truncated[mid_key] = (multi[mid_key][0][:-1], multi[mid_key][1])
+        wrong_genesis = dict(multi)
+        gen_key = "v1/2026/01/01/00/node-a-1.ndjson"
+        wrong_genesis[gen_key] = batch(None, "1" * 64)
+        wrong_order = dict(multi)
+        wrong_order["v1/2026/01/01/00/node-a-2.ndjson"], wrong_order["v1/2026/01/01/00/node-a-3.ndjson"] = (
+            multi["v1/2026/01/01/00/node-a-3.ndjson"], multi["v1/2026/01/01/00/node-a-2.ndjson"],
+        )
+        for label, case in (
+            ("corrupt mid-chain", corrupt_mid),
+            ("missing middle batch", missing_mid),
+            ("broken hash link", broken_link),
+            ("truncated batch", truncated),
+            ("wrong genesis", wrong_genesis),
+            ("wrong order", wrong_order),
+        ):
+            try:
+                namespace["verify_full_bucket"](case, case.__getitem__, max_workers=3)
+            except (RuntimeError, ValueError):
+                pass
+            else:
+                bad.append(f"parallel full verification accepted {label}")
+        def failing_fetch(key):
+            if key == mid_key:
+                raise RuntimeError("simulated download failure")
+            return multi[key]
+        try:
+            namespace["verify_full_bucket"](multi, failing_fetch, max_workers=3)
+        except RuntimeError:
+            pass
+        else:
+            bad.append("parallel full verification accepted a failed download")
+    check_parallel_verify()
+    # Streaming verification tests (OBS-12): pipe-based verification with fake aws generating data on the fly.
+    def check_streaming_verify():
+        import shutil, stat, subprocess
+        t_start = time.monotonic()
+        base_rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": ""}).encode() + b"\n"
+        rec_64k = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * (65536 - len(base_rec))}).encode() + b"\n"
+        if len(rec_64k) != 65536:
+            bad.append(f"64 KiB synthetic event size mismatch: {len(rec_64k)}")
+            return
+        chunk_16 = rec_64k * 16  # 1 MiB repeated chunk
+        def compute_hash(prev_hash, count):
+            hasher = hashlib.sha256(prev_hash.encode("utf-8"))
+            full_chunks, rem = divmod(count, 16)
+            for _ in range(full_chunks):
+                hasher.update(chunk_16)
+            for _ in range(rem):
+                hasher.update(rec_64k)
+            return hasher.hexdigest()
+
+        hash_5000_genesis = compute_hash("0" * 64, 5000)
+        hash_4_genesis = compute_hash("0" * 64, 4)
+        hash_4_second = compute_hash(hash_4_genesis, 4)
+
+        fake_aws_src = r'''#!/usr/bin/env python3
+import configparser, fcntl, json, os, sys
+
+with open(os.environ["FAKE_AWS_MANIFEST"], encoding="utf-8") as mf:
+    manifest = json.load(mf)
+
+args = sys.argv[1:]
+if len(args) < 3 or args[0] != "--endpoint-url":
+    sys.stderr.write("missing --endpoint-url\n")
+    sys.exit(2)
+rest = args[2:]
+
+if rest[0] == "s3api":
+    op = rest[1]
+    if op == "list-objects-v2":
+        contents = []
+        for key, spec in manifest.items():
+            item = {"Key": key}
+            if "list_size" in spec:
+                item["Size"] = spec["list_size"]
+            contents.append(item)
+        sys.stdout.write(json.dumps({"Contents": contents, "IsTruncated": False}))
+        sys.exit(0)
+    if op == "head-object":
+        key = rest[rest.index("--key") + 1]
+        spec = manifest[key]
+        resp = {"Metadata": {"batchhash": spec["batchhash"]}}
+        if "head_size" in spec:
+            resp["ContentLength"] = spec["head_size"]
+        sys.stdout.write(json.dumps(resp))
+        sys.exit(0)
+    sys.stderr.write(f"unsupported s3api op: {op}\n")
+    sys.exit(2)
+
+if rest[0] == "s3" and rest[1] == "cp":
+    uri, dst = rest[2], rest[3]
+    if dst != "-" or not uri.startswith("s3://"):
+        sys.stderr.write("expected s3 cp to stdout\n")
+        sys.exit(2)
+    key = uri.split("/", 3)[3]
+    spec = manifest[key]
+    mode = spec.get("mode", "valid")
+    if mode == "valid":
+        aws_cfg_path = os.environ.get("AWS_CONFIG_FILE") or ""
+        if not aws_cfg_path or not os.path.isfile(aws_cfg_path):
+            sys.stderr.write("missing private AWS_CONFIG_FILE for bounded streaming download\n")
+            sys.exit(2)
+        if (os.stat(aws_cfg_path).st_mode & 0o077) != 0:
+            sys.stderr.write("AWS_CONFIG_FILE must have private 0600 permissions\n")
+            sys.exit(2)
+        cfg = configparser.ConfigParser()
+        cfg.read(aws_cfg_path, encoding="utf-8")
+        s3_block = cfg.get("default", "s3", fallback="")
+        s3_opts = {}
+        for ln in s3_block.splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                s3_opts[k.strip()] = v.strip()
+        if (s3_opts.get("max_concurrent_requests") != "1"
+                or s3_opts.get("multipart_chunksize") != "1MB"
+                or s3_opts.get("multipart_threshold") != "10GB"
+                or "max_queue_size" in s3_opts):
+            sys.stderr.write(f"unexpected AWS s3 transfer config: {s3_opts}\n")
+            sys.exit(2)
+    state_file = os.environ.get("FAKE_AWS_CONCURRENCY_FILE")
+    def bump(delta):
+        if not state_file:
+            return
+        with open(state_file, "a+", encoding="utf-8") as sf:
+            fcntl.flock(sf, fcntl.LOCK_EX)
+            sf.seek(0)
+            raw = sf.read().strip()
+            cur, peak = (int(x) for x in raw.split()) if raw else (0, 0)
+            cur += delta
+            if cur > peak:
+                peak = cur
+            sf.seek(0)
+            sf.truncate()
+            sf.write(f"{cur} {peak}\n")
+            sf.flush()
+            fcntl.flock(sf, fcntl.LOCK_UN)
+    bump(1)
+    try:
+        out = sys.stdout.buffer
+        hdr = json.dumps({
+            "type": "batch-header",
+            "prevBatch": spec["prevBatch"],
+            "prevHash": spec["prevHash"],
+            "count": spec["count"],
+        }).encode("utf-8") + b"\n"
+        base_rec = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": ""}).encode() + b"\n"
+        rec_64k = json.dumps({"ts": "2026-12-23T00:00:00Z", "actor": "clinician-1", "action": "READ_PATIENT", "detail": "x" * (65536 - len(base_rec))}).encode() + b"\n"
+        chunk_16 = rec_64k * 16
+        try:
+            out.write(hdr)
+            if mode == "overlong_line":
+                pad = b"x" * 65536
+                out.write(b'{"detail":"')
+                for _ in range(32):
+                    out.write(pad)
+                out.write(b'"}\n')
+                out.flush()
+                sys.exit(0)
+            emit_count = spec.get("emit_count", spec["count"])
+            full_chunks, rem = divmod(emit_count, 16)
+            for _ in range(full_chunks):
+                out.write(chunk_16)
+            for _ in range(rem):
+                out.write(rec_64k)
+            if mode == "truncated_midline":
+                out.write(rec_64k[:-10])
+            out.flush()
+        except BrokenPipeError:
+            sys.exit(0)
+        if mode == "fail_after_valid_rc":
+            sys.exit(1)
+        if mode == "fail_after_valid_stderr":
+            sys.stderr.write("download failed: simulated stream error\n")
+            sys.stderr.flush()
+            sys.exit(0)
+        if mode == "fail_after_valid_stderr_blanks":
+            sys.stderr.write("   \t\n")
+            sys.stderr.flush()
+            sys.exit(0)
+        if mode == "fail_after_valid_stderr_padded":
+            sys.stderr.write((" " * 4096) + "download failed: past stderr cap\n")
+            sys.stderr.flush()
+            sys.exit(0)
+        sys.exit(0)
+    finally:
+        bump(-1)
+
+sys.stderr.write(f"unsupported aws args: {rest}\n")
+sys.exit(2)
+'''
+
+        def read_proc_tree_rss_bytes(root_pid):
+            # Sum VmRSS across root_pid and its direct children; also track root VmHWM.
+            total_rss = 0
+            root_hwm = 0
+            pids = [root_pid]
+            try:
+                for task_dir in os.listdir(f"/proc/{root_pid}/task"):
+                    ch_path = f"/proc/{root_pid}/task/{task_dir}/children"
+                    try:
+                        with open(ch_path, encoding="utf-8") as cf:
+                            pids.extend(int(p) for p in cf.read().split())
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+            for pid in set(pids):
+                try:
+                    with open(f"/proc/{pid}/status", encoding="utf-8") as sf:
+                        for ln in sf:
+                            if ln.startswith("VmRSS:"):
+                                total_rss += int(ln.split()[1]) * 1024
+                            elif pid == root_pid and ln.startswith("VmHWM:"):
+                                root_hwm = int(ln.split()[1]) * 1024
+                except OSError:
+                    pass
+            return max(total_rss, root_hwm)
+
+        def run_script_scenario(manifest, track_concurrency=False):
+            with tempfile.TemporaryDirectory() as work_dir:
+                bin_dir = os.path.join(work_dir, "bin")
+                tmp_watch = os.path.join(work_dir, "tmp")
+                os.makedirs(bin_dir)
+                os.makedirs(tmp_watch)
+                aws_path = os.path.join(bin_dir, "aws")
+                with open(aws_path, "w", encoding="utf-8") as af:
+                    af.write(fake_aws_src)
+                os.chmod(aws_path, 0o755)
+                manifest_path = os.path.join(work_dir, "manifest.json")
+                with open(manifest_path, "w", encoding="utf-8") as mf:
+                    json.dump(manifest, mf)
+                conc_path = os.path.join(work_dir, "conc.txt") if track_concurrency else ""
+                env = dict(os.environ)
+                env.pop("AWS_CONFIG_FILE", None)
+                env.pop("AWS_PROFILE", None)
+                env.update({
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                    "TMPDIR": tmp_watch,
+                    "HOME": tmp_watch,
+                    "S3_ENDPOINT": "http://fake-s3.local",
+                    "S3_BUCKET": "shp-audit",
+                    "AZURE_STORAGE_ACCOUNT": "test",
+                    "VERIFY_FULL_BUCKET": "true",
+                    "FAKE_AWS_MANIFEST": manifest_path,
+                })
+                if conc_path:
+                    env["FAKE_AWS_CONCURRENCY_FILE"] = conc_path
+                proc = subprocess.Popen(
+                    ["bash", "platform/charts/shp-audit-copy/files/copy-audit.sh"],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                stop = threading.Event()
+                stats = {"peak_files": 0, "peak_bytes": 0, "peak_rss": 0}
+                def monitor():
+                    while not stop.is_set():
+                        files, nbytes = 0, 0
+                        for root, _, fnames in os.walk(tmp_watch):
+                            for fn in fnames:
+                                fp = os.path.join(root, fn)
+                                try:
+                                    nbytes += os.stat(fp).st_size
+                                    files += 1
+                                except OSError:
+                                    pass
+                        if files > stats["peak_files"]:
+                            stats["peak_files"] = files
+                        if nbytes > stats["peak_bytes"]:
+                            stats["peak_bytes"] = nbytes
+                        rss = read_proc_tree_rss_bytes(proc.pid)
+                        if rss > stats["peak_rss"]:
+                            stats["peak_rss"] = rss
+                        stop.wait(0.02)
+                mon = threading.Thread(target=monitor, daemon=True)
+                mon.start()
+                stdout, stderr = proc.communicate()
+                stop.set()
+                mon.join()
+                peak_conc = 0
+                if conc_path and os.path.exists(conc_path):
+                    with open(conc_path, encoding="utf-8") as cf:
+                        parts = cf.read().strip().split()
+                        if len(parts) == 2:
+                            peak_conc = int(parts[1])
+                return proc.returncode, stdout, stderr, stats["peak_files"], stats["peak_bytes"], stats["peak_rss"], peak_conc
+
+        # 1) A valid 5,000 x 64 KiB batch (~312.5 MiB) passes with no object body in /tmp.
+        rc, _, err, pf, pb, prss, _ = run_script_scenario({
+            "v1/2026/01/01/00/single-1.ndjson": {
+                "prevBatch": None, "prevHash": "0" * 64, "count": 5000,
+                "batchhash": hash_5000_genesis, "list_size": 5000 * 65536 + 128,
+            }
+        })
+        if rc != 0:
+            bad.append(f"valid 5,000x64KiB batch failed (rc={rc}): {err.strip()}")
+        if pf > 1 or pb > 4096:
+            bad.append(f"single 5,000x64KiB verify wrote object data to /tmp (files={pf}, bytes={pb})")
+
+        # 2) Four 5,000 x 64 KiB batches at once stay under 600 MiB memory bound with no object body in /tmp.
+        quad_manifest = {
+            f"v1/2026/01/01/00/quad{i}-1.ndjson": {
+                "prevBatch": None, "prevHash": "0" * 64, "count": 5000,
+                "batchhash": hash_5000_genesis, "list_size": 5000 * 65536 + 128,
+            }
+            for i in range(4)
+        }
+        rc, _, err, pf, pb, prss, pconc = run_script_scenario(quad_manifest, track_concurrency=True)
+        if rc != 0:
+            bad.append(f"4x 5,000x64KiB concurrent verify failed (rc={rc}): {err.strip()}")
+        if pf > 1 or pb > 4096:
+            bad.append(f"4x 5,000x64KiB verify wrote object data to /tmp (files={pf}, bytes={pb})")
+        if prss >= 600 * 1024 * 1024:
+            bad.append(f"4x 5,000x64KiB verify exceeded 600 MiB RSS limit (peak_rss={prss})")
+        if pconc != 4:
+            bad.append(f"4x 5,000x64KiB verify expected peak concurrency 4, got {pconc}")
+
+        # 3) Wrong declared sizes in listing and HEAD change nothing.
+        k1 = "v1/2026/01/01/00/wrongsz-1.ndjson"
+        k2 = "v1/2026/01/01/00/wrongsz-2.ndjson"
+        rc, _, err, _, _, _, _ = run_script_scenario({
+            k1: {"prevBatch": None, "prevHash": "0" * 64, "count": 4, "batchhash": hash_4_genesis, "list_size": 1, "head_size": 1},
+            k2: {"prevBatch": k1, "prevHash": hash_4_genesis, "count": 4, "batchhash": hash_4_second, "list_size": 10**12, "head_size": 10**12},
+        })
+        if rc != 0:
+            bad.append(f"wrong declared sizes caused verify failure (rc={rc}): {err.strip()}")
+
+        # 4) Truncated stream fails (both mid-line and line-boundary).
+        for label, extra in (
+            ("truncated mid-line", {"mode": "truncated_midline", "emit_count": 2}),
+            ("truncated count", {"mode": "truncated_count", "emit_count": 2}),
+        ):
+            rc, _, _, _, _, _, _ = run_script_scenario({
+                "v1/2026/01/01/00/trunc-1.ndjson": {
+                    "prevBatch": None, "prevHash": "0" * 64, "count": 4, "batchhash": hash_4_genesis, **extra
+                }
+            })
+            if rc != 1:
+                bad.append(f"{label} did not exit 1 (rc={rc})")
+
+        # 5) aws failure after valid lines fails (non-zero exit, stderr text, whitespace-only stderr, and truncated stderr).
+        for label, mode in (
+            ("aws non-zero after valid lines", "fail_after_valid_rc"),
+            ("aws stderr after valid lines", "fail_after_valid_stderr"),
+            ("aws blank stderr after valid lines", "fail_after_valid_stderr_blanks"),
+            ("aws padded stderr past cap after valid lines", "fail_after_valid_stderr_padded"),
+        ):
+            rc, _, _, _, _, _, _ = run_script_scenario({
+                "v1/2026/01/01/00/failaws-1.ndjson": {
+                    "prevBatch": None, "prevHash": "0" * 64, "count": 4, "batchhash": hash_4_genesis, "mode": mode
+                }
+            })
+            if rc != 1:
+                bad.append(f"{label} did not exit 1 (rc={rc})")
+
+        # 6) Over-long line fails with exit 1 without memory blow-up.
+        rc, _, _, _, _, prss_ol, _ = run_script_scenario({
+            "v1/2026/01/01/00/overlong-1.ndjson": {
+                "prevBatch": None, "prevHash": "0" * 64, "count": 1, "batchhash": "0" * 64, "mode": "overlong_line"
+            }
+        })
+        if rc != 1:
+            bad.append(f"over-long line did not exit 1 (rc={rc})")
+        if prss_ol >= 256 * 1024 * 1024:
+            bad.append(f"over-long line caused high memory usage (peak_rss={prss_ol})")
+
+        # 7) Child process is terminated and reaped even when the stderr reader thread fails to start.
+        from unittest.mock import patch as _patch
+        spawned = {}
+        def fake_open_stream(*args, **kwargs):
+            p = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            spawned["proc"] = p
+            return p
+        class FailingThread:
+            def __init__(self, *args, **kwargs):
+                pass
+            def start(self):
+                raise RuntimeError("can't start new thread")
+            def join(self, timeout=None):
+                pass
+            def is_alive(self):
+                return False
+        try:
+            with _patch.dict(namespace, {
+                "s3_head_metadata": lambda *a, **kw: {"batchhash": "0" * 64},
+                "s3_open_stream": fake_open_stream,
+            }), _patch.object(namespace["threading"], "Thread", FailingThread):
+                try:
+                    namespace["s3_verify_batch"]("http://fake-s3.local", "shp-audit", "v1/2026/01/01/00/reap-1.ndjson")
+                except RuntimeError:
+                    pass
+                else:
+                    bad.append("s3_verify_batch did not propagate thread start failure")
+            proc = spawned.get("proc")
+            if proc is None:
+                bad.append("thread-start-failure test did not spawn child process")
+            else:
+                if proc.returncode is None:
+                    bad.append("s3_verify_batch did not reap child when stderr thread failed to start")
+                try:
+                    os.kill(proc.pid, 0)
+                    bad.append("s3_verify_batch left child process alive after stderr thread start failure")
+                except ProcessLookupError:
+                    pass
+        finally:
+            proc = spawned.get("proc")
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+        # 8) 128 KiB line limit applies only to full-bucket verification, preserving copy job validate() behavior.
+        big_body = json.dumps({"event": 1, "detail": "x" * 160000}).encode("utf-8") + b"\n"
+        big_hdr = json.dumps({"type": "batch-header", "prevBatch": None, "prevHash": "0" * 64, "count": 1}).encode("utf-8") + b"\n"
+        big_meta = {"batchhash": hashlib.sha256(("0" * 64).encode("utf-8") + big_body).hexdigest()}
+        big_bytes = big_hdr + big_body
+        big_key = "v1/2026/01/01/00/bigline-1.ndjson"
+        try:
+            namespace["validate"](big_bytes, big_meta)
+        except Exception as err_big:
+            bad.append(f"copy validate() must still accept >128 KiB lines (got {err_big})")
+        try:
+            namespace["verify_full_bucket"]({big_key: (big_bytes, big_meta)}, {big_key: (big_bytes, big_meta)}.__getitem__)
+        except RuntimeError:
+            pass
+        else:
+            bad.append("verify_full_bucket must reject >128 KiB lines")
+
+        elapsed = time.monotonic() - t_start
+        if elapsed >= 60.0:
+            bad.append(f"streaming verify test suite took too long ({elapsed:.1f}s >= 60s)")
+    check_streaming_verify()
     # Run the copy loop with a reversed backlog and record storage operations.
     from unittest.mock import patch
     from types import SimpleNamespace

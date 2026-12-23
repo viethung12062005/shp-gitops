@@ -18,5 +18,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not .Values.image.repository }}{{ fail "image.repository is required when s3.* is configured" }}{{ end -}}
 {{- if not .Values.image.digest }}{{ fail "image.digest is required when s3.* is configured" }}{{ end -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}{{ fail "image.digest must be a sha256 digest" }}{{ end -}}
+{{- $verifyDeadline := 3600 -}}
+{{- if not (kindIs "invalid" .Values.verifyActiveDeadlineSeconds) -}}
+{{- $verifyDeadline = int .Values.verifyActiveDeadlineSeconds -}}
+{{- end -}}
+{{- if or (le $verifyDeadline 0) (ge $verifyDeadline 7200) -}}
+{{- fail (printf "verifyActiveDeadlineSeconds must be between 1 and 7199 (got %d)" $verifyDeadline) -}}
+{{- end -}}
 true{{- end -}}
 {{- end }}

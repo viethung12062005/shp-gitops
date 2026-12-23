@@ -2,14 +2,28 @@
 set -euo pipefail
 # The image supplies Python 3, Azure CLI and AWS CLI; credentials come from the environment.
 exec python3 - <<'PYTHON'
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 
+DEFAULT_VERIFY_WORKERS = 4
+MAX_LINE_BYTES = 128 * 1024  # above 64 KiB CloudEvent limit plus envelope
+MAX_STDERR_BYTES = 4096
+VERIFY_AWS_CONFIG = (
+    "[default]\n"
+    "s3 =\n"
+    "    max_concurrent_requests = 1\n"
+    "    multipart_threshold = 10GB\n"
+    "    multipart_chunksize = 1MB\n"
+)
 path_pattern = re.compile(r"v1/\d{4}/\d{2}/\d{2}/\d{2}/([^/]+)-(\d+)\.ndjson\Z")
 hex_pattern = re.compile(r"[0-9a-fA-F]{64}\Z")
 
@@ -56,22 +70,164 @@ def list_s3_keys(endpoint, bucket):
             raise RuntimeError("truncated S3 listing missing NextContinuationToken")
     return keys
 
-def s3_head_batchhash(endpoint, bucket, key):
+def s3_head_metadata(endpoint, bucket, key):
     info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
-    normalized = {k.lower(): str(v).lower() for k, v in (info.get("Metadata") or {}).items()}
+    return info.get("Metadata") or {}
+
+def s3_head_batchhash(endpoint, bucket, key):
+    metadata = s3_head_metadata(endpoint, bucket, key)
+    normalized = {k.lower(): str(v).lower() for k, v in metadata.items()}
     return normalized.get("batchhash")
 
-def s3_fetch_batch(endpoint, bucket, key, tmp_file):
-    info = json.loads(aws(endpoint, "head-object", "--bucket", bucket, "--key", key).stdout)
-    aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file)
-    with open(tmp_file, "rb") as stream:
-        return stream.read(), info.get("Metadata")
+def s3_download_batch(endpoint, bucket, key, tmp_file):
+    stdout = aws(endpoint, "get-object", "--bucket", bucket, "--key", key, tmp_file).stdout
+    info = json.loads(stdout) if stdout.strip() else {}
+    metadata = info.get("Metadata")
+    if not metadata:
+        metadata = s3_head_metadata(endpoint, bucket, key)
+    return metadata
 
-def validate(data, metadata):
-    if not data.endswith(b"\n"):
+def s3_fetch_batch(endpoint, bucket, key, tmp_file):
+    metadata = s3_download_batch(endpoint, bucket, key, tmp_file)
+    with open(tmp_file, "rb") as stream:
+        return stream.read(), metadata
+
+def write_verify_aws_config(directory):
+    path = os.path.join(directory, "aws-verify.conf")
+    content = VERIFY_AWS_CONFIG
+    profile = (os.environ.get("AWS_PROFILE") or "").strip()
+    if profile and profile != "default":
+        content += (
+            f"\n[profile {profile}]\n"
+            "s3 =\n"
+            "    max_concurrent_requests = 1\n"
+            "    multipart_threshold = 10GB\n"
+            "    multipart_chunksize = 1MB\n"
+        )
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as cfg:
+        cfg.write(content)
+    return path
+
+def _drain_stderr(pipe, state, limit=MAX_STDERR_BYTES):
+    captured = 0
+    try:
+        while True:
+            chunk = pipe.read(4096)
+            if not chunk:
+                break
+            state["bytes"] += len(chunk)
+            if captured < limit:
+                take = chunk[:limit - captured]
+                state["chunks"].append(take)
+                captured += len(take)
+    finally:
+        pipe.close()
+
+def s3_open_stream(endpoint, bucket, key, aws_config_file=None):
+    env = None
+    if aws_config_file:
+        env = dict(os.environ)
+        env["AWS_CONFIG_FILE"] = aws_config_file
+    return subprocess.Popen(
+        ["aws", "--endpoint-url", endpoint, "s3", "cp", f"s3://{bucket}/{key}", "-", "--only-show-errors"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=65536,
+        env=env,
+    )
+
+def s3_verify_batch(endpoint, bucket, key, aws_config_file=None):
+    metadata = s3_head_metadata(endpoint, bucket, key)
+    owned_tmp_dir = None
+    if aws_config_file is None:
+        owned_tmp_dir = tempfile.TemporaryDirectory(prefix="audit-aws-")
+    try:
+        if aws_config_file is None:
+            aws_config_file = write_verify_aws_config(owned_tmp_dir.name)
+        proc = s3_open_stream(endpoint, bucket, key, aws_config_file=aws_config_file)
+        stderr_state = {"bytes": 0, "chunks": []}
+        stderr_thread = None
+        thread_started = False
+        completed = False
+        try:
+            stderr_thread = threading.Thread(
+                target=_drain_stderr,
+                args=(proc.stderr, stderr_state),
+                daemon=True,
+            )
+            stderr_thread.start()
+            thread_started = True
+            result = validate_stream(proc.stdout, metadata)
+            completed = True
+        finally:
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+            if not thread_started and proc.stderr is not None:
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+            if not completed and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    proc.wait()
+            else:
+                proc.wait()
+            if thread_started:
+                stderr_thread.join(timeout=5)
+    finally:
+        if owned_tmp_dir is not None:
+            owned_tmp_dir.cleanup()
+    if stderr_thread.is_alive():
+        raise RuntimeError("command failed: aws s3 cp stderr did not close")
+    stderr_bytes = stderr_state["bytes"]
+    stderr_text = b"".join(stderr_state["chunks"]).decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        detail = (
+            f": {stderr_text}" if stderr_text
+            else (f": ({stderr_bytes} bytes on stderr)" if stderr_bytes else "")
+        )
+        raise RuntimeError(f"command failed: aws s3 cp (exit {proc.returncode}){detail}")
+    if stderr_bytes > 0:
+        detail = stderr_text if stderr_text else f"({stderr_bytes} bytes on stderr)"
+        raise RuntimeError(f"command failed: aws s3 cp stderr: {detail}")
+    return result
+
+def _readline_bounded(stream, max_line_bytes=MAX_LINE_BYTES):
+    if max_line_bytes is None:
+        line = stream.readline()
+        if not line:
+            return b""
+        if not line.endswith(b"\n"):
+            raise ValueError("missing final newline")
+        return line
+    line = stream.readline(max_line_bytes + 1)
+    if not line:
+        return b""
+    if len(line) > max_line_bytes:
+        raise ValueError(f"line exceeds maximum length ({max_line_bytes} bytes)")
+    if not line.endswith(b"\n"):
         raise ValueError("missing final newline")
-    lines = data.split(b"\n")
-    header = json.loads(lines[0])
+    return line
+
+def validate_stream(stream, metadata, max_line_bytes=MAX_LINE_BYTES):
+    header_line = _readline_bounded(stream, max_line_bytes)
+    if not header_line:
+        raise ValueError("missing final newline")
+    header = json.loads(header_line[:-1])
     if not isinstance(header, dict):
         raise ValueError("invalid header")
     prev = header.get("prevBatch")
@@ -81,15 +237,25 @@ def validate(data, metadata):
             or not hex_pattern.fullmatch(prev_hash) or type(count) is not int or count < 0
             or (prev is not None and (not isinstance(prev, str) or not path_pattern.fullmatch(prev)))):
         raise ValueError("invalid header")
-    if len(lines) - 2 != count:
+    hasher = hashlib.sha256(prev_hash.encode("utf-8"))
+    seen = 0
+    while True:
+        line = _readline_bounded(stream, max_line_bytes)
+        if not line:
+            break
+        json.loads(line[:-1])
+        hasher.update(line)
+        seen += 1
+    if seen != count:
         raise ValueError("count mismatch")
-    for line in lines[1:-1]:
-        json.loads(line)
-    digest = hashlib.sha256(prev_hash.encode("utf-8") + b"\n".join(lines[1:])).hexdigest()
+    digest = hasher.hexdigest()
     normalized = {k.lower(): str(v).lower() for k, v in (metadata or {}).items()}
     if normalized.get("batchhash") != digest:
         raise ValueError("hash mismatch")
     return prev, prev_hash, digest, count
+
+def validate(data, metadata, max_line_bytes=None):
+    return validate_stream(io.BytesIO(data), metadata, max_line_bytes=max_line_bytes)
 
 def compute_existing_tip_by_instance(existing_keys):
     tips = {}
@@ -222,25 +388,64 @@ def verify_existing_genesis(existing_keys, fetch_batch):
                     f"follows {prev_key} (sequence={prev_seq})"
                 )
 
-def verify_full_bucket(existing_keys, fetch_batch):
-    existing_keys = set(existing_keys or ())
-    if not existing_keys:
+def verify_full_bucket(existing_keys, fetch_batch, max_workers=DEFAULT_VERIFY_WORKERS):
+    if max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers}")
+    existing_key_set = set(existing_keys or ())
+    if not existing_key_set:
         return
     by_instance = {}
-    for key in existing_keys:
+    for key in existing_key_set:
         instance, seq = parse_batch_path(key)
         by_instance.setdefault(instance, []).append((seq, key))
+
+    ordered_items = []
     for instance in sorted(by_instance):
         items = sorted(by_instance[instance], key=lambda item: (item[0], item[1]))
+        for seq, key in items:
+            ordered_items.append((instance, seq, key))
+
+    def fetch_and_validate(key):
+        try:
+            result = fetch_batch(key)
+            if len(result) == 4:
+                prev, prev_hash, batch_hash, _ = result
+            else:
+                raw_bytes, metadata = result
+                try:
+                    prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata, max_line_bytes=MAX_LINE_BYTES)
+                finally:
+                    del raw_bytes
+        except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        return prev, prev_hash, batch_hash
+
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    pending = deque()
+    it = iter(ordered_items)
+    try:
+        for _ in range(max_workers):
+            item = next(it, None)
+            if item is None:
+                break
+            instance, seq, key = item
+            pending.append((instance, seq, key, executor.submit(fetch_and_validate, key)))
+        current_instance = None
         expected_prev_seq = None
         expected_prev_key = None
         expected_prev_hash = None
-        for seq, key in items:
-            raw_bytes, metadata = fetch_batch(key)
-            try:
-                prev, prev_hash, batch_hash, _ = validate(raw_bytes, metadata)
-            except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as error:
-                raise RuntimeError(f"invalid existing batch {key}: {error}") from error
+        while pending:
+            instance, seq, key, future = pending.popleft()
+            prev, prev_hash, batch_hash = future.result()
+            next_item = next(it, None)
+            if next_item is not None:
+                n_inst, n_seq, n_key = next_item
+                pending.append((n_inst, n_seq, n_key, executor.submit(fetch_and_validate, n_key)))
+            if instance != current_instance:
+                current_instance = instance
+                expected_prev_seq = None
+                expected_prev_key = None
+                expected_prev_hash = None
             if expected_prev_key is None:
                 if prev is not None:
                     raise RuntimeError(
@@ -269,6 +474,8 @@ def verify_full_bucket(existing_keys, fetch_batch):
             expected_prev_seq = seq
             expected_prev_key = key
             expected_prev_hash = batch_hash.lower()
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
 
 def main():
     endpoint = os.environ["S3_ENDPOINT"]
@@ -283,10 +490,22 @@ def main():
     existing_s3_keys = list_s3_keys(endpoint, bucket)
     with tempfile.TemporaryDirectory() as tmp:
         stage_path = os.path.join(tmp, "batch")
+        def fetch_batch(key):
+            fd, path = tempfile.mkstemp(prefix="batch-", dir=tmp)
+            os.close(fd)
+            try:
+                return s3_fetch_batch(endpoint, bucket, key, path)
+            finally:
+                if os.path.exists(path):
+                    os.remove(path)
+        verify_aws_config = None
+        if existing_s3_keys and verify_full_enabled:
+            verify_aws_config = write_verify_aws_config(tmp)
+        def verify_batch(key):
+            return s3_verify_batch(endpoint, bucket, key, aws_config_file=verify_aws_config)
         if existing_s3_keys:
-            fetch_batch = lambda key: s3_fetch_batch(endpoint, bucket, key, stage_path)
             if verify_full_enabled:
-                verify_full_bucket(existing_s3_keys, fetch_batch)
+                verify_full_bucket(existing_s3_keys, verify_batch)
                 print(f"Full-bucket audit chain verified ({len(existing_s3_keys)} objects in S3)")
                 return
             else:

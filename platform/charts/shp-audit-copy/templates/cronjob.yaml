@@ -18,7 +18,7 @@ spec:
     spec:
       ttlSecondsAfterFinished: 86400   # a recovered failure stops firing KubeJobFailed after 24 h
       backoffLimit: 0
-      activeDeadlineSeconds: 540
+      activeDeadlineSeconds: {{ if $verify }}{{ if not (kindIs "invalid" $.Values.verifyActiveDeadlineSeconds) }}{{ int $.Values.verifyActiveDeadlineSeconds }}{{ else }}3600{{ end }}{{ else }}540{{ end }}
       template:
         metadata:
           labels: {{- include "shp-audit-copy.labels" $ | nindent 12 }}
@@ -40,7 +40,7 @@ spec:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities: { drop: [ALL] }
-              resources: {{- toYaml $.Values.resources | nindent 16 }}
+              resources: {{- toYaml (ternary ($.Values.verifyResources | default $.Values.resources) $.Values.resources $verify) | nindent 16 }}
               env:
                 {{- if $verify }}
                 - { name: VERIFY_FULL_BUCKET, value: "true" }

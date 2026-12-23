@@ -1,5 +1,6 @@
 namespace: data
 labelPartOf: shp-audit-copy
+verifyActiveDeadlineSeconds: 3600  # must stay below 7200 s
 s3:
   endpoint: ""  # FILL IN: OCI S3 compatibility endpoint
   bucket: ""    # FILL IN: immutable bucket name
@@ -10,3 +11,6 @@ image:
 resources:
   requests: { cpu: 30m, memory: 64Mi }
   limits: { memory: 128Mi }
+verifyResources:
+  requests: { cpu: 30m, memory: 128Mi }
+  limits: { memory: 1Gi }
