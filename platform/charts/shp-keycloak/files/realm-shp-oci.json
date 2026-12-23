@@ -16,6 +16,8 @@
   ],
   "defaultLocale": "vi",
   "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
   "roles": {
     "realm": [
       {
@@ -394,7 +396,8 @@
         "basic"
       ],
       "optionalClientScopes": [
-        "call-scheduling"
+        "call-scheduling",
+        "call-clinical"
       ],
       "protocolMappers": [
         {
@@ -852,7 +855,8 @@
       "enabled": true,
       "serviceAccountClientId": "svc-ml",
       "realmRoles": [
-        "internal.scheduling"
+        "internal.scheduling",
+        "internal.clinical"
       ]
     },
     {
@@ -986,6 +990,44 @@
               "type": "Optional",
               "scopes": [
                 "call-ml"
+              ],
+              "is-negative-logic": false
+            }
+          }
+        ],
+        "profiles": [
+          "shp-reject-target-request"
+        ]
+      },
+      {
+        "name": "shp-reject-call-clinical-plus-call-scheduling",
+        "enabled": true,
+        "mode": "STRICT",
+        "conditions": [
+          {
+            "condition": "grant-type",
+            "configuration": {
+              "grant_types": [
+                "client_credentials"
+              ]
+            }
+          },
+          {
+            "condition": "client-scopes",
+            "configuration": {
+              "type": "Optional",
+              "scopes": [
+                "call-clinical"
+              ],
+              "is-negative-logic": false
+            }
+          },
+          {
+            "condition": "client-scopes",
+            "configuration": {
+              "type": "Optional",
+              "scopes": [
+                "call-scheduling"
               ],
               "is-negative-logic": false
             }
