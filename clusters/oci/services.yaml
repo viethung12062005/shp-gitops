@@ -25,7 +25,7 @@ spec:
       project: shp-apps
       sources:
         - repoURL: https://github.com/viethung12062005/shp-platform-templates.git
-          targetRevision: v0.2.0
+          targetRevision: v0.4.0
           path: charts/microservice
           helm:
             releaseName: "{{path.basename}}"
