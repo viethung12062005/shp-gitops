@@ -67,7 +67,8 @@ spec:
                   - sh
                   - -c
                   # await_startup fails at once while the node is not registered yet, and a failed hook makes the kubelet
-                  # kill the container. No new try starts after 10 minutes, and each try is bounded (at most about 13 minutes in all).
+                  # kill the container. No new try starts after 10 minutes, so it ends after about 13 minutes at most.
+                  # Without the timeout command in the image, the import step has no limit of its own.
                   - |
                     end=$(( $(date +%s) + 600 ))
                     limit=""; if command -v timeout >/dev/null; then limit="timeout 60"; fi
