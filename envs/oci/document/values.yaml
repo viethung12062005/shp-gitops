@@ -2,7 +2,7 @@
 nameOverride: document
 image:
   repository: ghcr.io/viethung12062005/shp-document
-  digest: "sha256:4de34f0fa684e8d43a1fe58b313d3927281a959efd30633c28ea8334de9d4005"
+  digest: "sha256:6d26f8fde1c1552644c5b9b62b8ae03e21f05bf1cb6d6f385cec89463a5c5bf2"
 env:
   OTEL_SERVICE_NAME: document
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
