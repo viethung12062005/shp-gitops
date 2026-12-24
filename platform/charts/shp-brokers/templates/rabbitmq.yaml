@@ -70,7 +70,8 @@ spec:
                   # kill the container. No new try starts after 10 minutes, and each try is bounded (at most about 13 minutes in all).
                   - |
                     end=$(( $(date +%s) + 600 ))
-                    until rabbitmqctl await_startup --timeout 120 && timeout 60 rabbitmqctl import_definitions /etc/rabbitmq/definitions.json; do
+                    limit=""; if command -v timeout >/dev/null; then limit="timeout 60"; fi
+                    until rabbitmqctl await_startup --timeout 120 && $limit rabbitmqctl import_definitions /etc/rabbitmq/definitions.json; do
                       [ "$(date +%s)" -lt "$end" ] || exit 1
                       sleep 3
                     done
