@@ -66,7 +66,16 @@ spec:
                 command:
                   - sh
                   - -c
-                  - rabbitmqctl await_startup --timeout 120 && rabbitmqctl import_definitions /etc/rabbitmq/definitions.json
+                  # await_startup fails at once while the node is not registered yet, and a failed hook makes the kubelet
+                  # kill the container. No new try starts after 10 minutes, so it ends after about 13 minutes at most.
+                  # Without the timeout command in the image, the import step has no limit of its own.
+                  - |
+                    end=$(( $(date +%s) + 600 ))
+                    limit=""; if command -v timeout >/dev/null; then limit="timeout 60"; fi
+                    until rabbitmqctl await_startup --timeout 120 && $limit rabbitmqctl import_definitions /etc/rabbitmq/definitions.json; do
+                      [ "$(date +%s)" -lt "$end" ] || exit 1
+                      sleep 3
+                    done
           ports:
             - { name: rabbitmq, containerPort: 5672 }
             - { name: metrics, containerPort: 15692 }
