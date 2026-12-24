@@ -2,7 +2,7 @@
 nameOverride: clinical
 image:
   repository: ghcr.io/viethung12062005/shp-clinical
-  digest: "sha256:7318328ed91f499a79817ecbc3ae795a45aa826dfd5ba43d3e3aa9fab6078135"
+  digest: "sha256:4c9eec48096bc814916033519c2fb43dfb3d7a79bdf85041f889f10addb0d93d"
 env:
   # Email is the only notification and one-time code channel.
   SHP_NOTIFICATION_ENABLED_CHANNELS: "email"
