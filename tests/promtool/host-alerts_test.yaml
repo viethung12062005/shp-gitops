@@ -111,3 +111,42 @@ tests:
       - expr: 'ALERTS{alertstate="firing"}'
         eval_time: 10m
         exp_samples: []
+  - name: a StatefulSet with zero ready replicas fires
+    interval: 1m
+    input_series:
+      - series: 'kube_statefulset_replicas{namespace="data", statefulset="rabbitmq"}'
+        values: '1x30'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="data", statefulset="rabbitmq"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{alertname="ShpStatefulSetNotReady"}'
+            value: 1
+  - name: a StatefulSet that is not ready for 3 minutes does not fire
+    interval: 1m
+    input_series:
+      - series: 'kube_statefulset_replicas{namespace="data", statefulset="rabbitmq"}'
+        values: '1x30'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="data", statefulset="rabbitmq"}'
+        values: '0x2 1x26'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 10m
+        exp_samples: []
+  - name: a slowly growing restart counter does not resolve ShpStatefulSetNotReady
+    interval: 1m
+    input_series:
+      - series: 'kube_statefulset_replicas{namespace="data", statefulset="rabbitmq"}'
+        values: '1x30'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="data", statefulset="rabbitmq"}'
+        values: '0x30'
+      - series: 'kube_pod_container_status_restarts_total{namespace="data", pod="rabbitmq-0", container="rabbitmq"}'
+        values: '0 0 0 0 0 1 1 1 1 1 2 2 2 2 2 3 3 3 3 3 4 4 4 4 4 5 5 5 5 5'
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 25m
+        exp_samples:
+          - labels: '{alertname="ShpStatefulSetNotReady"}'
+            value: 1

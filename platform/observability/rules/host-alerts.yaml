@@ -79,6 +79,18 @@ spec:
           annotations:
             summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted more than 3 times in 15 minutes."
             runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpPodCrashLooping.md"
+        # Stays firing while a pod never becomes Ready, even when the restart count grows too slowly for ShpPodCrashLooping.
+        - alert: ShpStatefulSetNotReady
+          expr: |
+            kube_statefulset_status_replicas_ready < kube_statefulset_replicas
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} has fewer ready replicas than desired for 5 minutes."
+            description: "Check the pod state, the previous container logs and whether the StatefulSet is stuck during an update."
+            runbook_url: "https://github.com/viethung12062005/smart-hospital-platform/blob/main/docs/04-devops/runbooks/ShpStatefulSetNotReady.md"
 
     - name: shp-telemetry
       interval: 30s
