@@ -1,6 +1,6 @@
 rabbitmq:
   image: { digest: "sha256:6f6b4a7aa38aa8677569b7f8ada5d36ca1e1472a49d62e5b6ae902d0136aea5a" }
-  # 704 MiB used of 768 MiB at 100 requests/s on 2026-12-24; the memory alarm is 60 % of this limit.
+  # The container used 704 MiB of the chart's 768 MiB limit at 100 requests/s on 2026-12-24.
   resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 1536Mi } }
 redis:
   image: { digest: "sha256:90cac51530a49aaa42eaf65712e84005677a0c44191e721e2de756927031fb9d" }

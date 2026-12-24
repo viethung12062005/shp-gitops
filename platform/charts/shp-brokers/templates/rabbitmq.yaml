@@ -67,10 +67,10 @@ spec:
                   - sh
                   - -c
                   # await_startup fails at once while the node is not registered yet, and a failed hook makes the kubelet
-                  # kill the container. Retry for up to 10 minutes so a slow start (queue recovery, busy node) can finish.
+                  # kill the container. No new try starts after 10 minutes, and each try is bounded (at most about 13 minutes in all).
                   - |
                     end=$(( $(date +%s) + 600 ))
-                    until rabbitmqctl await_startup --timeout 120 && rabbitmqctl import_definitions /etc/rabbitmq/definitions.json; do
+                    until rabbitmqctl await_startup --timeout 120 && timeout 60 rabbitmqctl import_definitions /etc/rabbitmq/definitions.json; do
                       [ "$(date +%s)" -lt "$end" ] || exit 1
                       sleep 3
                     done
