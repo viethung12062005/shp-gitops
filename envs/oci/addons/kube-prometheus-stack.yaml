@@ -207,6 +207,30 @@ prometheus:
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+      # /metrics of the job "rabbitmq" has only node totals. This job reads the per-queue depth for the dead-letter
+      # alert. Its names start with rabbitmq_detailed_, so no sum over rabbitmq_queue_messages counts a message twice.
+      - job_name: rabbitmq-queues
+        metrics_path: /metrics/detailed
+        params: { family: [queue_coarse_metrics] }
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: { names: [data] }
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_container_port_number]
+            regex: "15692"
+            action: keep
+          - source_labels: [__address__, __meta_kubernetes_pod_container_port_number]
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: rabbitmq_detailed_queue_messages
+            action: keep
       - job_name: argocd-application-controller
         static_configs:
           - targets: [argocd-application-controller-metrics.argocd.svc:8082]

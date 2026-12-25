@@ -77,3 +77,26 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 1
+  # Labels as the job "rabbitmq-queues" produces them from /metrics/detailed of RabbitMQ 4.0.7.
+  - name: a message in a dead-letter queue fires after 5 minutes and names the queue
+    interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-queues",namespace="data",pod="rabbitmq-0",vhost="/",queue="shp-events.audit.dlq"}'
+        values: '1x20'
+      - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-queues",namespace="data",pod="rabbitmq-0",vhost="/",queue="shp-events.audit"}'
+        values: '7x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ShpRabbitMQDeadLetterQueueNotEmpty",alertstate="firing"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ShpRabbitMQDeadLetterQueueNotEmpty",alertstate="firing",queue="shp-events.audit.dlq",severity="warning",team="platform"}'
+            value: 1
+  - name: empty dead-letter queues are quiet
+    interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-queues",namespace="data",pod="rabbitmq-0",vhost="/",queue="shp-events.audit.dlq"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ShpRabbitMQDeadLetterQueueNotEmpty"}'
+        eval_time: 10m
+        exp_samples: []

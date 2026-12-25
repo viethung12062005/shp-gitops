@@ -7,5 +7,11 @@ metadata:
   labels: { release: kube-prometheus-stack }
 spec:
   selector: { matchLabels: { app.kubernetes.io/name: rabbitmq } }
-  endpoints: [{ port: metrics }]
+  endpoints:
+    - port: metrics
+    # Per-queue depth for the dead-letter alert; the metric names start with rabbitmq_detailed_.
+    - port: metrics
+      path: /metrics/detailed
+      params: { family: [queue_coarse_metrics] }
+      metricRelabelings: [{ sourceLabels: [__name__], regex: rabbitmq_detailed_queue_messages, action: keep }]
 {{- end }}

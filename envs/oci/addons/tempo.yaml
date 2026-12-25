@@ -34,8 +34,11 @@ tempo:
   overrides:
     defaults:
       ingestion:
-        rate_limit_bytes: 1048576
-        burst_size_bytes: 4194304
+        # Peak search load: 150/s x 10 spans = 1500 spans/s; 1 MiB/s is exceeded from about 700 bytes/span and the
+        # collector queue then fills. 4 MiB/s covers about 2.7 KiB/span (estimate; real span size not measured).
+        # This does not raise what the 2Gi volume holds in 24h: see the retention note above.
+        rate_limit_bytes: 4194304
+        burst_size_bytes: 8388608
         max_traces_per_user: 10000
       global:
         max_bytes_per_trace: 5242880

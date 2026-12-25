@@ -29,7 +29,7 @@ spec:
       rules:
         - alert: ShpRabbitMQDeadLetterQueueNotEmpty
           expr: |
-            sum by (queue) (rabbitmq_queue_messages{queue=~".+\\.dlq"}) > 0
+            sum by (queue) (rabbitmq_detailed_queue_messages{queue=~".+\\.dlq"}) > 0
           for: 5m
           labels:
             severity: warning
