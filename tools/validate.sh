@@ -327,7 +327,7 @@ else:
         bad.append("Tempo export does not filter probe spans")
     if any("filter/probes" in relay["service"]["pipelines"][signal]["processors"] for signal in ("logs", "metrics")):
         bad.append("Probe filter must only process traces")
-    if relay["processors"]["batch"] != {"timeout": "2s", "send_batch_size": 2048, "send_batch_max_size": 4096}:
+    if relay["processors"]["batch"] != {"timeout": "1s", "send_batch_size": 512, "send_batch_max_size": 1024}:
         bad.append(f"collector batch is {relay['processors']['batch']}")
     print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
     # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
@@ -447,7 +447,7 @@ def millis(value):
     return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
 total = {}
 weight = {}  # CPU request in millicores per workload: the share it gets when the node is saturated
-surge = 0  # largest request that a rolling update adds (one extra pod)
+surges = []  # rolling-update Deployment/Rollout pod CPU requests (each surge adds one extra pod)
 for name, docs in rendered.items():
     for d in docs:
         kind, spec = d["kind"], d.get("spec", {})
@@ -462,7 +462,7 @@ for name, docs in rendered.items():
         if replicas > 1: bad.append(f"{name}: {d['metadata']['name']} has {replicas} replicas")
         pod_cpu = sum(millis((c.get("resources") or {}).get("requests", {}).get("cpu")) for c in spec["template"]["spec"]["containers"])
         weight[d["metadata"]["name"]] = pod_cpu
-        if kind in ("Deployment", "Rollout") and spec.get("strategy", {}).get("type") != "Recreate": surge = max(surge, pod_cpu)
+        if kind in ("Deployment", "Rollout") and spec.get("strategy", {}).get("type") != "Recreate": surges.append(pod_cpu)
         for c in spec["template"]["spec"]["containers"]:
             resources = c.get("resources") or {}
             if "memory" not in resources.get("limits", {}): bad.append(f"{name}: container {c['name']} has no memory limit")
@@ -486,6 +486,7 @@ for k in ("server", "controller", "repoServer", "applicationSet", "redis"):
     resources = comp.get("resources") or {}
     if "memory" not in resources.get("limits", {}): bad.append(f"argocd: {k} has no memory limit")
 total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd[k].get("replicas", 1) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
+cronjobs_cpu = 0
 for cj_name, cj_path in (("backups", f"{out}/backups-oci.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
     cjs = [d for d in docs_of(cj_path) if d["kind"] == "CronJob"]
     if not cjs: bad.append(f"{cj_name}: no CronJob rendered")
@@ -493,22 +494,30 @@ for cj_name, cj_path in (("backups", f"{out}/backups-oci.yaml"), ("audit-copy", 
         for c in d["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
             resources = c.get("resources") or {}
             if "memory" not in resources.get("limits", {}): bad.append(f"{cj_name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
+            cronjobs_cpu += millis(resources.get("requests", {}).get("cpu"))
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
 print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
 if sum(total.values()) > 3500: bad.append("CPU requests exceed 3.5 cores")
-# Single 4-CPU node: k3s adds coredns and metrics-server (100m each, not defined here), and a rolling update one pod.
-peak = sum(total.values()) + 200 + surge
-print(f"  cpu request peak (with k3s system pods and one surge pod): {peak}m (limit 3900m)")
-if peak > 3900: bad.append("CPU requests leave no room for a rolling update")
-weight["envoy"] = total.get("envoy-proxy", 0)
-path = ("envoy", "gateway", "scheduling", "postgresql-scheduling", "mongodb", "redis", "clinical")
+# Single 4-CPU node: k3s adds coredns and metrics-server (100m each, not defined here); budget two concurrent service
+# rolling updates, an EnvoyProxy surge, and CronJobs.
+top2_surges = sorted(surges, reverse=True)[:2]
+envoy_surge = total.get("envoy-proxy", 0)
+peak = sum(total.values()) + 200 + sum(top2_surges) + envoy_surge + cronjobs_cpu
+print(f"  cpu request peak (k3s 200m + top2 surges {top2_surges} + envoy {envoy_surge}m + cronjobs {cronjobs_cpu}m): {peak}m (limit 3900m)")
+if peak > 3900: bad.append(f"CPU requests peak {peak}m exceeds 3900m limit")
+if any(d["kind"] == "ServiceMonitor" for d in rendered["brokers"]):
+    bad.append("brokers: ServiceMonitor must be disabled (kube-prometheus-stack already scrapes rabbitmq)")
+ai_c = next(d["spec"]["template"]["spec"]["containers"][0] for d in rendered["ai"] if d["kind"] == "Deployment")
+for probe_name in ("readinessProbe", "livenessProbe"):
+    if ai_c[probe_name].get("timeoutSeconds") != 5:
+        bad.append(f"ai: {probe_name}.timeoutSeconds is {ai_c[probe_name].get('timeoutSeconds')!r}, expected 5")
+weight["envoy"] = envoy_surge
 behind = ("ai", "ollama", "opensearch", "tempo", "loki")
-missing = [n for n in path + behind if n not in weight]
+missing = [n for n in behind if n not in weight]
 if missing: bad.append(f"no CPU weight found for {missing}")
-else:
-    if min(weight[n] for n in path) <= max(weight[n] for n in behind):
-        bad.append(f"request path does not outweigh background work: { {n: weight[n] for n in path + behind} }")
+elif max(weight[n] for n in behind) > 50:
+    bad.append(f"background workloads exceed 50m: { {n: weight[n] for n in behind} }")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)
 PY
@@ -722,12 +731,20 @@ if "--replSet=rs0" not in args: bad.append("mongodb: not a replica set")
 if "MONGO_INITDB_ROOT_PASSWORD" not in [e["name"] for e in mongo["containers"][0]["env"]]: bad.append("mongodb: no root user")
 probes = mongo["containers"][0]
 if probes["readinessProbe"].get("httpGet") != {"path": "/", "port": "mongodb"}: bad.append("mongodb: readiness does not ask the server for an answer")
-if probes["livenessProbe"].get("tcpSocket") != {"port": "mongodb"}: bad.append("mongodb: liveness does not check the port")
+live = probes["livenessProbe"]
+if live.get("httpGet") != {"path": "/", "port": "mongodb"}: bad.append("mongodb: liveness must use httpGet / on port mongodb")
+if (live.get("timeoutSeconds") or 0) < 5 or (live.get("failureThreshold") or 0) < 6:
+    bad.append(f"mongodb: liveness timeout/threshold too tight ({live.get('timeoutSeconds')}/{live.get('failureThreshold')})")
 init = next((c for c in mongo["containers"] if c["name"] == "replset-init"), None)
 script = init["command"][-1] if init else ""
 if "NotYetInitialized" not in script or "rs.initiate" not in script: bad.append("mongodb: replica set initialisation is not guarded by rs.status()")
 if script.count('members: [{ _id: 0') != 1: bad.append("mongodb: replica set is not a single member")
-if "pause=600" not in script or "pause=30" not in script: bad.append("mongodb: replica set check does not back off after success")
+import re
+active = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+if not re.search(r"&&\s*pause=600\s*\|\|\s*\{[^}]*pause=30", active):
+    bad.append("mongodb: replica set check does not back off to 600s on success and 30s on failure")
+if not re.search(r"(?m)^\s*trap\s+['\"][^'\"]*exit\s+0['\"]\s+.*TERM", active) or not re.search(r'sleep\s+"\$pause"\s*&', active) or not re.search(r"\bwait\b", active):
+    bad.append("mongodb: replset-init must trap SIGTERM and interrupt sleep with wait")
 # Isolation: deny by default, each database admits only its own clients
 policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
 if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):

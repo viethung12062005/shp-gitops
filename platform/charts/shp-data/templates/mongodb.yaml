@@ -82,17 +82,19 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ $full }}, key: root-password } }
           # No mongosh here: each exec starts Node.js (about 0.7 CPU seconds, measured locally on mongo:8.0.4), which
           # kept a large part of a core busy at idle. mongod answers plain HTTP on its own port with a fixed page, so
-          # readiness still fails when mongod accepts the connection but does not answer. Liveness checks the port.
+          # both probes fail if mongod accepts TCP but hangs; liveness uses a generous timeout and threshold so a busy
+          # node does not restart it.
           readinessProbe:
             httpGet: { path: /, port: mongodb }
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
-            tcpSocket: { port: mongodb }
+            httpGet: { path: /, port: mongodb }
             initialDelaySeconds: 60
             periodSeconds: 20
-            timeoutSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 6
           resources: {{- toYaml $m.resources | nindent 12 }}
           volumeMounts:
             - { name: data, mountPath: /data/db }
@@ -108,6 +110,7 @@ spec:
             - sh
             - -c
             - |
+              trap 'kill $pid 2>/dev/null; exit 0' TERM INT
               while true; do
                 mongosh --quiet --host 127.0.0.1 --port 27017 --username "$MONGO_ROOT_USERNAME" --password "$MONGO_ROOT_PASSWORD" \
                   --authenticationDatabase admin --eval '
@@ -116,7 +119,9 @@ spec:
                       if (e.codeName !== "NotYetInitialized") { throw e; }
                       rs.initiate({ _id: "{{ $m.replicaSet }}", members: [{ _id: 0, host: "{{ $member }}" }] });
                     }' && pause=600 || { echo "replica set not ready yet"; pause=30; }
-                sleep "$pause"
+                sleep "$pause" &
+                pid=$!
+                wait "$pid"
               done
           env:
             - { name: MONGO_ROOT_USERNAME, value: {{ $m.rootUsername | quote }} }

@@ -33,6 +33,9 @@ extraVolumeMounts:
   - name: shp-internal-ca
     mountPath: /etc/shp-ca
     readOnly: true
+probes:
+  readiness: {timeoutSeconds: 5}
+  liveness: {timeoutSeconds: 5}
 resources:
   requests: {cpu: 50m, memory: 512Mi}
   limits: {memory: 768Mi}

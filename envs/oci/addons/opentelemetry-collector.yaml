@@ -41,9 +41,9 @@ config:
         http: { endpoint: "0.0.0.0:4318" }
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
-    # Larger, less frequent batches: fewer export requests for the collector, Tempo and Loki on the single node.
-    # memory_limiter still bounds the memory.
-    batch: { timeout: 2s, send_batch_size: 2048, send_batch_max_size: 4096 }
+    # Bounded batches: fewer export requests on the single node while staying below Tempo's 4 MiB gRPC
+    # max_recv_msg_size limit so no trace batch is dropped (100% sampling). memory_limiter still bounds memory.
+    batch: { timeout: 1s, send_batch_size: 512, send_batch_max_size: 1024 }
     # Drop only known probe and scrape spans (liveness, readiness, startup, metrics), including the legacy HTTP
     # semantic conventions. Conditions use unqualified attributes[...] paths under traces.span.
     filter/probes:
