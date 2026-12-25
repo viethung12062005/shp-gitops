@@ -655,7 +655,7 @@ checks = {
     "1 replica": dep["replicas"] == 1,
     "start --optimized": c["args"][:2] == ["start", "--optimized"],
     "image pinned by digest": "@sha256:" in c["image"],
-    "requests 100m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "100m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
+    "requests 150m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "150m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
     "no SecretProviderClass": "SecretProviderClass" not in kinds,
     "ExternalSecrets rendered": sorted(ext_secrets) == ["keycloak", "keycloak-audit-rabbit", "keycloak-oidc-clients", "keycloak-otp-client"],
     "Vault secret names": sorted(d["remoteRef"]["key"] for d in secret["data"]) == ["keycloak-admin-password", "keycloak-db-password", "keycloak-smtp-password"],
