@@ -327,7 +327,8 @@ else:
         bad.append("Tempo export does not filter probe spans")
     if any("filter/probes" in relay["service"]["pipelines"][signal]["processors"] for signal in ("logs", "metrics")):
         bad.append("Probe filter must only process traces")
-    queue = relay["exporters"]["otlp/tempo"].get("sending_queue") or {}
+    # The chart renders the exporter as otlp_grpc/tempo.
+    queue = next((v.get("sending_queue") for k, v in relay["exporters"].items() if k.endswith("/tempo")), None) or {}
     batch = queue.get("batch") or {}
     if batch.get("sizer") != "bytes" or not 0 < batch.get("max_size", 0) <= 2097152 or "batch" in relay["service"]["pipelines"]["traces"]["processors"]:
         bad.append(f"collector: Tempo batches must be limited to 2 MiB by the exporter, got {batch}")
