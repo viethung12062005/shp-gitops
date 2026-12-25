@@ -720,10 +720,14 @@ args = mongo["containers"][0]["args"]
 if not any(a.startswith("--keyFile=") for a in args): bad.append("mongodb: no keyfile (authentication)")
 if "--replSet=rs0" not in args: bad.append("mongodb: not a replica set")
 if "MONGO_INITDB_ROOT_PASSWORD" not in [e["name"] for e in mongo["containers"][0]["env"]]: bad.append("mongodb: no root user")
+probes = mongo["containers"][0]
+if probes["readinessProbe"].get("httpGet") != {"path": "/", "port": "mongodb"}: bad.append("mongodb: readiness does not ask the server for an answer")
+if probes["livenessProbe"].get("tcpSocket") != {"port": "mongodb"}: bad.append("mongodb: liveness does not check the port")
 init = next((c for c in mongo["containers"] if c["name"] == "replset-init"), None)
 script = init["command"][-1] if init else ""
 if "NotYetInitialized" not in script or "rs.initiate" not in script: bad.append("mongodb: replica set initialisation is not guarded by rs.status()")
 if script.count('members: [{ _id: 0') != 1: bad.append("mongodb: replica set is not a single member")
+if "pause=600" not in script or "pause=30" not in script: bad.append("mongodb: replica set check does not back off after success")
 # Isolation: deny by default, each database admits only its own clients
 policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
 if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):

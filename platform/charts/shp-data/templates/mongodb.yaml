@@ -80,13 +80,16 @@ spec:
             - { name: MONGO_INITDB_ROOT_USERNAME, value: {{ $m.rootUsername | quote }} }
             - name: MONGO_INITDB_ROOT_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $full }}, key: root-password } }
+          # No mongosh here: each exec starts Node.js (about 0.7 CPU seconds, measured locally on mongo:8.0.4), which
+          # kept a large part of a core busy at idle. mongod answers plain HTTP on its own port with a fixed page, so
+          # readiness still fails when mongod accepts the connection but does not answer. Liveness checks the port.
           readinessProbe:
-            exec: { command: [mongosh, --quiet, --host, 127.0.0.1, --eval, "db.adminCommand({ping: 1}).ok ? quit(0) : quit(1)"] }
+            httpGet: { path: /, port: mongodb }
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
-            exec: { command: [mongosh, --quiet, --host, 127.0.0.1, --eval, "db.adminCommand({ping: 1}).ok ? quit(0) : quit(1)"] }
+            tcpSocket: { port: mongodb }
             initialDelaySeconds: 60
             periodSeconds: 20
             timeoutSeconds: 5
@@ -94,7 +97,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data/db }
             - { name: keyfile, mountPath: /keyfile, readOnly: true }
-        # Initialises the replica set and checks it again every 30 s. rs.status() answers NotYetInitialized only on the
+        # Initialises the replica set; retries every 30 s until it succeeds, then checks every 10 minutes (mongosh is costly). rs.status() answers NotYetInitialized only on the
         # first run, so a restart or a second pass never calls rs.initiate() on an initialised set. While the root user does
         # not exist yet (first start) or mongod has not restarted with --replSet, the call fails and the loop tries again.
         - name: replset-init
@@ -112,8 +115,8 @@ spec:
                     catch (e) {
                       if (e.codeName !== "NotYetInitialized") { throw e; }
                       rs.initiate({ _id: "{{ $m.replicaSet }}", members: [{ _id: 0, host: "{{ $member }}" }] });
-                    }' || echo "replica set not ready yet"
-                sleep 30
+                    }' && pause=600 || { echo "replica set not ready yet"; pause=30; }
+                sleep "$pause"
               done
           env:
             - { name: MONGO_ROOT_USERNAME, value: {{ $m.rootUsername | quote }} }
