@@ -13,7 +13,7 @@ env:
   SPRING_DATA_REDIS_HOST: redis.data.svc.cluster.local
   SPRING_DATA_REDIS_PORT: "6379"
 resources:
-  requests: {cpu: 150m, memory: 768Mi}
+  requests: {cpu: 350m, memory: 768Mi}
   limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:

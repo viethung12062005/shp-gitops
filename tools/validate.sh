@@ -516,11 +516,17 @@ for probe_name in ("readinessProbe", "livenessProbe"):
     if ai_c[probe_name].get("timeoutSeconds") != 5:
         bad.append(f"ai: {probe_name}.timeoutSeconds is {ai_c[probe_name].get('timeoutSeconds')!r}, expected 5")
 weight["envoy"] = envoy_surge
+path = ("envoy", "gateway", "scheduling", "postgresql-scheduling", "mongodb", "redis", "clinical")
 behind = ("ai", "ollama", "opensearch", "tempo", "loki")
-missing = [n for n in behind if n not in weight]
+missing = [n for n in path + behind if n not in weight]
 if missing: bad.append(f"no CPU weight found for {missing}")
-elif max(weight[n] for n in behind) > 50:
-    bad.append(f"background workloads exceed 50m: { {n: weight[n] for n in behind} }")
+else:
+    if max(weight[n] for n in behind) > 50:
+        bad.append(f"background workloads exceed 50m: { {n: weight[n] for n in behind} }")
+    if min(weight[n] for n in path) <= max(weight[n] for n in behind):
+        bad.append(f"request path does not outweigh background work: { {n: weight[n] for n in path + behind} }")
+    if weight["scheduling"] != max(weight.values()):
+        bad.append(f"scheduling ({weight['scheduling']}m) does not hold the largest CPU share (max {max(weight.values())}m)")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)
 PY

@@ -20,7 +20,7 @@ env:
   SHP_KEYCLOAK_ADMIN_CLIENT_ID: "admin-cli"
   SHP_KEYCLOAK_ADMIN_USER: "admin"
 resources:
-  requests: {cpu: 100m, memory: 768Mi}
+  requests: {cpu: 150m, memory: 768Mi}
   limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
