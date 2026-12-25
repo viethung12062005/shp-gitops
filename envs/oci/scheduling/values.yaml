@@ -2,7 +2,7 @@
 nameOverride: scheduling
 image:
   repository: ghcr.io/viethung12062005/shp-scheduling
-  digest: "sha256:ccc4301f509fdd78d45324edda6fad18bb39db175efcf81c67c78fd70a965adf"
+  digest: "sha256:509412f0665652b9940cf5a4f5349fe45431c217f62c7d4b7b64ecc0018d9b7a"
 env:
   OTEL_SERVICE_NAME: scheduling
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
