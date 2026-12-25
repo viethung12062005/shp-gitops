@@ -491,15 +491,48 @@ for k in ("server", "controller", "repoServer", "applicationSet", "redis"):
     resources = comp.get("resources") or {}
     if "memory" not in resources.get("limits", {}): bad.append(f"argocd: {k} has no memory limit")
 total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd[k].get("replicas", 1) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
-cronjobs_cpu = 0
-for cj_name, cj_path in (("backups", f"{out}/backups-oci-enabled.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
-    cjs = [d for d in docs_of(cj_path) if d["kind"] == "CronJob"]
-    if not cjs: bad.append(f"{cj_name}: no CronJob rendered")
-    for d in cjs:
-        for c in d["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
-            resources = c.get("resources") or {}
-            if "memory" not in resources.get("limits", {}): bad.append(f"{cj_name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
-            cronjobs_cpu += millis(resources.get("requests", {}).get("cpu"))
+# CronJobs for the CPU peak: every manifest that clusters/oci would apply, each CronJob (namespace/name) once.
+manifests = dict(rendered)
+manifests["shp-baseline"] = baseline
+manifests["internal-ca"] = helm("internal-ca", f"{out}/addons/internal-ca.yaml", "internal-ca",
+                                "platform/charts/shp-internal-ca", "-f", "envs/oci/internal-ca.yaml")
+# Rendered by step 3 with the committed envs/oci values (the enabled backup jobs only; ClamAV is off by default).
+for name, stem in (("backups", "backups-oci-enabled"), ("audit-copy", "audit-copy-oci"),
+                   ("secrets", "secrets-oci"), ("clamav", "clamav-oci-empty")):
+    manifests[name] = docs_of(f"{out}/{stem}.yaml")
+# A manifest without metadata.namespace lands in the destination namespace of its Application.
+namespaces = {e["name"]: e["namespace"] for e in appsets["platform"]["generators"][0]["list"]["elements"]}
+namespaces.update({n: appsets["services"]["template"]["spec"]["destination"]["namespace"] for n in names})
+for app in (d for d in cluster if d["kind"] == "Application"):
+    name, spec = app["metadata"]["name"], app["spec"]
+    namespaces[name] = spec["destination"].get("namespace", "")
+    for source in spec.get("sources") or [spec["source"]]:
+        path = source.get("path", "")
+        if path and not path.startswith("platform/charts/"):  # plain manifest directory
+            pattern = "**/*.y*ml" if source.get("directory", {}).get("recurse") else "*.y*ml"
+            manifests[name] = manifests.get(name, []) + [
+                d for f in sorted(glob.glob(f"{path}/{pattern}", recursive=True)) for d in docs_of(f)]
+    if name not in manifests: bad.append(f"{name}: its manifests are not part of the CPU peak check")
+for name in ("backups", "audit-copy"):
+    if not any(d["kind"] == "CronJob" for d in manifests[name]): bad.append(f"{name}: no CronJob rendered")
+cpu_of = lambda c: millis((c.get("resources") or {}).get("requests", {}).get("cpu"))
+cronjobs = {}
+for name, docs in sorted(manifests.items()):
+    for d in docs:
+        if d.get("kind") != "CronJob" or d["spec"].get("suspend"): continue
+        job = d["spec"]["jobTemplate"]["spec"]
+        pod = job["template"]["spec"]
+        inits = pod.get("initContainers") or []
+        for c in pod["containers"]:
+            if "memory" not in (c.get("resources") or {}).get("limits", {}):
+                bad.append(f"{name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
+        # Pod request: containers plus sidecars, or the largest init container if that is more.
+        running = sum(map(cpu_of, pod["containers"] + [c for c in inits if c.get("restartPolicy") == "Always"]))
+        pod_cpu = max([running] + [cpu_of(c) for c in inits])
+        parallelism = job.get("parallelism", 1)
+        key = (d["metadata"].get("namespace") or namespaces.get(name, ""), d["metadata"]["name"])
+        cronjobs[key] = max(cronjobs.get(key, 0), pod_cpu * min(parallelism, job.get("completions", parallelism)))
+cronjobs_cpu = sum(cronjobs.values())
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
 print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
