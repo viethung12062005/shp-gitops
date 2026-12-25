@@ -34,7 +34,7 @@ extraVolumeMounts:
     mountPath: /etc/shp-ca
     readOnly: true
 resources:
-  requests: {cpu: 100m, memory: 512Mi}
+  requests: {cpu: 50m, memory: 512Mi}
   limits: {memory: 768Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:

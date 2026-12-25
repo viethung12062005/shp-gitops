@@ -315,7 +315,7 @@ else:
     for name, value in sorted(sizes.items()):
         print(f"  size {name}: cpu request {value[0]}, memory request {value[1]}, limit {value[2]}")
     expected = {"/Prometheus": ("100m", "1024Mi", "1536Mi"), "/Alertmanager": ("10m", "48Mi", "96Mi"),
-                "/loki": ("100m", "384Mi", "640Mi"), "/tempo": ("50m", "512Mi", "1536Mi"),
+                "/loki": ("50m", "384Mi", "640Mi"), "/tempo": ("50m", "512Mi", "1536Mi"),
                 "/opentelemetry-collector": ("50m", "128Mi", "256Mi"), "/grafana": ("40m", "192Mi", "384Mi"),
                 "/grafana-sc-dashboard": ("10m", "64Mi", "128Mi"), "/kube-state-metrics": ("20m", "96Mi", "192Mi"),
                 "/node-exporter": ("10m", "32Mi", "64Mi")}
@@ -327,6 +327,8 @@ else:
         bad.append("Tempo export does not filter probe spans")
     if any("filter/probes" in relay["service"]["pipelines"][signal]["processors"] for signal in ("logs", "metrics")):
         bad.append("Probe filter must only process traces")
+    if relay["processors"]["batch"] != {"timeout": "2s", "send_batch_size": 2048, "send_batch_max_size": 4096}:
+        bad.append(f"collector batch is {relay['processors']['batch']}")
     print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
     # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
     config = yaml.safe_load(open("envs/oci/addons/opentelemetry-collector.yaml"))["config"]
@@ -444,6 +446,8 @@ def millis(value):
     text = str(value or "0")
     return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
 total = {}
+weight = {}  # CPU request in millicores per workload: the share it gets when the node is saturated
+surge = 0  # largest request that a rolling update adds (one extra pod)
 for name, docs in rendered.items():
     for d in docs:
         kind, spec = d["kind"], d.get("spec", {})
@@ -456,6 +460,9 @@ for name, docs in rendered.items():
         if kind not in ("Deployment", "StatefulSet", "DaemonSet", "Rollout"): continue
         replicas = spec.get("replicas", 1)
         if replicas > 1: bad.append(f"{name}: {d['metadata']['name']} has {replicas} replicas")
+        pod_cpu = sum(millis((c.get("resources") or {}).get("requests", {}).get("cpu")) for c in spec["template"]["spec"]["containers"])
+        weight[d["metadata"]["name"]] = pod_cpu
+        if kind in ("Deployment", "Rollout") and spec.get("strategy", {}).get("type") != "Recreate": surge = max(surge, pod_cpu)
         for c in spec["template"]["spec"]["containers"]:
             resources = c.get("resources") or {}
             if "memory" not in resources.get("limits", {}): bad.append(f"{name}: container {c['name']} has no memory limit")
@@ -490,6 +497,18 @@ for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
 print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
 if sum(total.values()) > 3500: bad.append("CPU requests exceed 3.5 cores")
+# Single 4-CPU node: k3s adds coredns and metrics-server (100m each, not defined here), and a rolling update one pod.
+peak = sum(total.values()) + 200 + surge
+print(f"  cpu request peak (with k3s system pods and one surge pod): {peak}m (limit 3900m)")
+if peak > 3900: bad.append("CPU requests leave no room for a rolling update")
+weight["envoy"] = total.get("envoy-proxy", 0)
+path = ("envoy", "gateway", "scheduling", "postgresql-scheduling", "mongodb", "redis", "clinical")
+behind = ("ai", "ollama", "opensearch", "tempo", "loki")
+missing = [n for n in path + behind if n not in weight]
+if missing: bad.append(f"no CPU weight found for {missing}")
+else:
+    if min(weight[n] for n in path) <= max(weight[n] for n in behind):
+        bad.append(f"request path does not outweigh background work: { {n: weight[n] for n in path + behind} }")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)
 PY
@@ -624,7 +643,7 @@ checks = {
     "1 replica": dep["replicas"] == 1,
     "start --optimized": c["args"][:2] == ["start", "--optimized"],
     "image pinned by digest": "@sha256:" in c["image"],
-    "requests 150m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "150m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
+    "requests 100m/768Mi, limit 896Mi": c["resources"] == {"requests": {"cpu": "100m", "memory": "768Mi"}, "limits": {"memory": "896Mi"}},
     "no SecretProviderClass": "SecretProviderClass" not in kinds,
     "ExternalSecrets rendered": sorted(ext_secrets) == ["keycloak", "keycloak-audit-rabbit", "keycloak-oidc-clients", "keycloak-otp-client"],
     "Vault secret names": sorted(d["remoteRef"]["key"] for d in secret["data"]) == ["keycloak-admin-password", "keycloak-db-password", "keycloak-smtp-password"],

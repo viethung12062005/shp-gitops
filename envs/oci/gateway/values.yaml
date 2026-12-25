@@ -21,7 +21,7 @@ httpRoute:
   parentRefs: [{name: shp-gateway}]
   pathPrefixes: [/fhir, /api]
 resources:
-  requests: {cpu: 100m, memory: 768Mi}
+  requests: {cpu: 250m, memory: 768Mi}
   limits: {memory: 1024Mi}
 # Secrets from External Secrets (shp-secrets); never a value in this file.
 secretEnv:
