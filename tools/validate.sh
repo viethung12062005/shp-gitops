@@ -327,8 +327,10 @@ else:
         bad.append("Tempo export does not filter probe spans")
     if any("filter/probes" in relay["service"]["pipelines"][signal]["processors"] for signal in ("logs", "metrics")):
         bad.append("Probe filter must only process traces")
-    if relay["processors"]["batch"] != {"timeout": "1s", "send_batch_size": 512, "send_batch_max_size": 1024}:
-        bad.append(f"collector batch is {relay['processors']['batch']}")
+    queue = relay["exporters"]["otlp/tempo"].get("sending_queue") or {}
+    batch = queue.get("batch") or {}
+    if batch.get("sizer") != "bytes" or not 0 < batch.get("max_size", 0) <= 2097152 or "batch" in relay["service"]["pipelines"]["traces"]["processors"]:
+        bad.append(f"collector: Tempo batches must be limited to 2 MiB by the exporter, got {batch}")
     print(f"  collector receivers={sorted(relay['receivers'])} pipelines={relay['service']['pipelines']}")
     # The redaction regexes, run here with Python on synthetic values. This does not start a collector.
     config = yaml.safe_load(open("envs/oci/addons/opentelemetry-collector.yaml"))["config"]
@@ -743,8 +745,25 @@ import re
 active = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
 if not re.search(r"&&\s*pause=600\s*\|\|\s*\{[^}]*pause=30", active):
     bad.append("mongodb: replica set check does not back off to 600s on success and 30s on failure")
-if not re.search(r"(?m)^\s*trap\s+['\"][^'\"]*exit\s+0['\"]\s+.*TERM", active) or not re.search(r'sleep\s+"\$pause"\s*&', active) or not re.search(r"\bwait\b", active):
-    bad.append("mongodb: replset-init must trap SIGTERM and interrupt sleep with wait")
+# TERM must end replset-init at once, also while mongosh runs. The real script runs with a stub mongosh that hangs.
+import os, pathlib, signal, subprocess, tempfile, time
+with tempfile.TemporaryDirectory() as stub:
+    pathlib.Path(stub, "mongosh").write_text("#!/bin/sh\necho started > \"$STUB/started\"\nexec sleep 30\n")
+    os.chmod(f"{stub}/mongosh", 0o755)
+    for delay, what in ((0.3, "in the first round"), (1.5, "while mongosh runs")):
+        proc = subprocess.Popen(["sh", "-c", script], env={"PATH": f"{stub}:{os.environ['PATH']}", "STUB": stub,
+                                "MONGO_ROOT_USERNAME": "u", "MONGO_ROOT_PASSWORD": "stub"},
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(delay)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            if proc.wait(timeout=3) != 0: bad.append(f"mongodb: replset-init TERM {what}: exit {proc.returncode}")
+        except subprocess.TimeoutExpired:
+            bad.append(f"mongodb: replset-init does not end on TERM {what}")
+        finally:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+    if not pathlib.Path(stub, "started").exists(): bad.append("mongodb: replset-init never started mongosh")
 # Isolation: deny by default, each database admits only its own clients
 policies = {d["metadata"]["name"]: d["spec"] for d in of("NetworkPolicy")}
 if policies.get("default-deny", {}).get("podSelector") != {} or policies["default-deny"].get("ingress") or policies["default-deny"].get("egress"):

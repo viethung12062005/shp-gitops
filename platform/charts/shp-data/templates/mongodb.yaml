@@ -84,6 +84,9 @@ spec:
           # kept a large part of a core busy at idle. mongod answers plain HTTP on its own port with a fixed page, so
           # both probes fail if mongod accepts TCP but hangs; liveness uses a generous timeout and threshold so a busy
           # node does not restart it.
+          # Limit of this readiness probe: 200 means that mongod reads and answers requests, not that it is PRIMARY
+          # (it also answers before rs.initiate() and during an election). A PRIMARY check needs a mongosh process,
+          # and removing the only member from the Service would not restore writes; clients get a driver error instead.
           readinessProbe:
             httpGet: { path: /, port: mongodb }
             initialDelaySeconds: 10
@@ -110,15 +113,20 @@ spec:
             - sh
             - -c
             - |
-              trap 'kill $pid 2>/dev/null; exit 0' TERM INT
+              # sh runs a trap only between foreground commands, so both mongosh and sleep run in the background
+              # under wait: TERM ends the script at once. timeout stops a mongosh that hangs.
+              pid=
+              trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; exit 0' TERM INT
               while true; do
-                mongosh --quiet --host 127.0.0.1 --port 27017 --username "$MONGO_ROOT_USERNAME" --password "$MONGO_ROOT_PASSWORD" \
+                timeout 60 mongosh --quiet --host 127.0.0.1 --port 27017 --username "$MONGO_ROOT_USERNAME" --password "$MONGO_ROOT_PASSWORD" \
                   --authenticationDatabase admin --eval '
                     try { rs.status(); }
                     catch (e) {
                       if (e.codeName !== "NotYetInitialized") { throw e; }
                       rs.initiate({ _id: "{{ $m.replicaSet }}", members: [{ _id: 0, host: "{{ $member }}" }] });
-                    }' && pause=600 || { echo "replica set not ready yet"; pause=30; }
+                    }' &
+                pid=$!
+                wait "$pid" && pause=600 || { echo "replica set not ready yet"; pause=30; }
                 sleep "$pause" &
                 pid=$!
                 wait "$pid"
@@ -128,8 +136,9 @@ spec:
             - name: MONGO_ROOT_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $full }}, key: root-password } }
           resources:
+            # One mongosh peaked at about 135 MB with a 512 MiB limit (x86, mongo:8.0.4); 128Mi was OOMKilled with mongo:8.
             requests: { cpu: 10m, memory: 64Mi }
-            limits: { memory: 128Mi }
+            limits: { memory: 256Mi }
       volumes:
         - name: secret
           secret:

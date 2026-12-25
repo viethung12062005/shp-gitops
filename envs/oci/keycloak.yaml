@@ -41,7 +41,7 @@ kubernetesClientAuth:
   automountToken: false
 
 resources:                  # oci-k3d-runtime.md section 5
-  requests: { cpu: 100m, memory: 768Mi }
+  requests: { cpu: 150m, memory: 768Mi }
   limits: { memory: 896Mi }
 jvm:                        # same as the image smoke test (tools/identity/smoke-optimized.sh)
   heap: "-XX:MaxRAMPercentage=55 -XX:InitialRAMPercentage=35"

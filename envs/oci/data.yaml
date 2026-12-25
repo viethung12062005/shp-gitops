@@ -39,7 +39,7 @@ mongodb:
     digest: "sha256:a76cbb4d4f8410d918acd7864851d989dc098a302f08130272431f687d71ff07"  # docker.io/library/mongo:8.0.4 (linux/arm64)
   wiredTigerCacheSizeGB: "0.75"
   resources:
-    requests: { cpu: 100m, memory: 768Mi }
+    requests: { cpu: 250m, memory: 768Mi }
     limits: { memory: 1792Mi }
   clients:
     - { namespace: shp-apps, podSelector: { app.kubernetes.io/name: ai } }

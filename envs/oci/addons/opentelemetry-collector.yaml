@@ -41,9 +41,7 @@ config:
         http: { endpoint: "0.0.0.0:4318" }
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
-    # Bounded batches: fewer export requests on the single node while staying below Tempo's 4 MiB gRPC
-    # max_recv_msg_size limit so no trace batch is dropped (100% sampling). memory_limiter still bounds memory.
-    batch: { timeout: 1s, send_batch_size: 512, send_batch_max_size: 1024 }
+    batch: {}
     # Drop only known probe and scrape spans (liveness, readiness, startup, metrics), including the legacy HTTP
     # semantic conventions. Conditions use unqualified attributes[...] paths under traces.span.
     filter/probes:
@@ -86,11 +84,19 @@ config:
     otlp/tempo:
       endpoint: tempo.observability:4317
       tls: { insecure: true }
+      # Traces are batched by bytes here, not by span count in a processor: Tempo rejects a gRPC message over 4 MiB
+      # and the collector does not retry it. 2 MiB stays under that limit and under the Tempo burst of 4 MiB; a
+      # rate-limited request is retried from the queue. Watch otelcol_exporter_send_failed_spans_total,
+      # otelcol_exporter_enqueue_failed_spans_total and otelcol_receiver_refused_spans_total.
+      sending_queue:
+        sizer: bytes
+        queue_size: 67108864
+        batch: { flush_timeout: 1s, sizer: bytes, min_size: 524288, max_size: 2097152 }
   service:
     pipelines:
       traces:
         receivers: [otlp]
-        processors: [memory_limiter, filter/probes, transform/redact, batch]
+        processors: [memory_limiter, filter/probes, transform/redact]
         exporters: [otlp/tempo]
       metrics:
         receivers: [otlp]
