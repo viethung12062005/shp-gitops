@@ -2,7 +2,7 @@
 nameOverride: audit
 image:
   repository: ghcr.io/viethung12062005/shp-audit
-  digest: "sha256:170e9e388e52936bdbdafa4018cf7544148f8de56b511deee267abdd1573f8f3"
+  digest: "sha256:ebea673196bad6038e345f164e345ea3e84a41025dd898ca69b59a35bda9537a"
 env:
   OTEL_SERVICE_NAME: audit
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
