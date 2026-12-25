@@ -99,6 +99,8 @@ helm template "${BACKUPS_DEFAULTS[@]}" > "$OUT/backups-oci-empty.yaml" \
   || { echo "  render failed: backups oci (empty config)"; fail=1; }
 helm template "${BACKUPS_OCI[@]}" --set jobs.rabbitmq.enabled=true --set jobs.keycloak-realm.enabled=true \
   > "$OUT/backups-oci.yaml" || { echo "  render failed: backups oci (full config)"; fail=1; }
+# The CPU budget counts only the CronJobs that envs/oci enables; the full render above is for the chart checks.
+helm template "${BACKUPS_OCI[@]}" > "$OUT/backups-oci-enabled.yaml" || { echo "  render failed: backups oci (enabled jobs)"; fail=1; }
 for missing in 0 1 2; do   # two S3 fields set, one empty
   sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${BACKUPS_S3[$i]}"); done
   if helm template "${BACKUPS_DEFAULTS[@]}" "${sets[@]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
@@ -490,7 +492,7 @@ for k in ("server", "controller", "repoServer", "applicationSet", "redis"):
     if "memory" not in resources.get("limits", {}): bad.append(f"argocd: {k} has no memory limit")
 total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd[k].get("replicas", 1) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
 cronjobs_cpu = 0
-for cj_name, cj_path in (("backups", f"{out}/backups-oci.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
+for cj_name, cj_path in (("backups", f"{out}/backups-oci-enabled.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
     cjs = [d for d in docs_of(cj_path) if d["kind"] == "CronJob"]
     if not cjs: bad.append(f"{cj_name}: no CronJob rendered")
     for d in cjs:
