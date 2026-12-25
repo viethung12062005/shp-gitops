@@ -62,12 +62,12 @@ done
 
 echo "== 3. Render + kubeconform"
 # Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; image digest is pinned in envs/oci/keycloak.yaml; checked again in step 3f.
-KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set hostname=shp.example.org
+KC_OCI=(keycloak platform/charts/shp-keycloak --namespace shp-iam -f envs/oci/keycloak.yaml --set hostname=shp.example.org
   --set smtp.host=smtp.example.org --set smtp.from=no-reply@example.org --set smtp.user=ci)
 helm template "${KC_OCI[@]}" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
 if helm template "${KC_OCI[@]}" --set image.digest="" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
 # In-cluster databases on OCI (GOP-11): image digests are pinned in envs/oci/data.yaml; checked again in step 3g.
-DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
+DATA_OCI=(data platform/charts/shp-data --namespace data -f envs/oci/data.yaml)
 helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
 for digest_key in postgresql.image.digest mongodb.image.digest opensearch.image.digest ollama.image.digest; do
@@ -75,7 +75,7 @@ for digest_key in postgresql.image.digest mongodb.image.digest opensearch.image.
 done
 # OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
 # any partial config must fail (step 3h).
-SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
+SECRETS_OCI=(secrets platform/charts/shp-secrets --namespace external-secrets -f envs/oci/secrets.yaml)
 SECRETS_DEFAULTS=(secrets platform/charts/shp-secrets)
 SECRETS_DUMMY=(oci.vaultOcid=ocid1.vault.oc1.ap-singapore-1.dummy oci.compartmentOcid=ocid1.compartment.oc1..dummy oci.region=ap-singapore-1)
 helm template "${SECRETS_DEFAULTS[@]}" > "$OUT/secrets-oci-empty.yaml" \
@@ -91,7 +91,7 @@ for only in 0 1 2; do   # one set, two empty
 done
 # Off-VM backups on OCI (GOP-18): empty S3 config renders nothing (day-1 Argo CD sync); partial S3/image config must fail;
 # full config with all 5 jobs enabled renders every resource for kubeconform and step 3j.
-BACKUPS_OCI=(backups platform/charts/shp-backups -f envs/oci/backups.yaml)
+BACKUPS_OCI=(backups platform/charts/shp-backups --namespace data -f envs/oci/backups.yaml)
 BACKUPS_DEFAULTS=(backups platform/charts/shp-backups)
 BACKUPS_S3=(backup.s3Endpoint=https://ns.compat.objectstorage.ap-singapore-1.oraclecloud.com backup.bucket=shp-backups backup.region=ap-singapore-1)
 BACKUPS_IMG=(image.repository=ghcr.io/viethung12062005/shp-backup "image.digest=sha256:$(printf '0%.0s' {1..64})")
@@ -99,6 +99,8 @@ helm template "${BACKUPS_DEFAULTS[@]}" > "$OUT/backups-oci-empty.yaml" \
   || { echo "  render failed: backups oci (empty config)"; fail=1; }
 helm template "${BACKUPS_OCI[@]}" --set jobs.rabbitmq.enabled=true --set jobs.keycloak-realm.enabled=true \
   > "$OUT/backups-oci.yaml" || { echo "  render failed: backups oci (full config)"; fail=1; }
+# The CPU budget counts only the CronJobs that envs/oci enables; the full render above is for the chart checks.
+helm template "${BACKUPS_OCI[@]}" > "$OUT/backups-oci-enabled.yaml" || { echo "  render failed: backups oci (enabled jobs)"; fail=1; }
 for missing in 0 1 2; do   # two S3 fields set, one empty
   sets=(); for i in 0 1 2; do [ "$i" = "$missing" ] || sets+=(--set "${BACKUPS_S3[$i]}"); done
   if helm template "${BACKUPS_DEFAULTS[@]}" "${sets[@]}" --set "${BACKUPS_IMG[0]}" --set "${BACKUPS_IMG[1]}" > /dev/null 2>&1; then
@@ -118,7 +120,7 @@ for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
   fi
 done
 # GOP-19: render empty and configured audit-copy charts and reject partial configuration.
-AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy -f envs/oci/audit-copy.yaml)
+AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy --namespace data -f envs/oci/audit-copy.yaml)
 AUDIT_COPY_DEFAULTS=(audit-copy platform/charts/shp-audit-copy)
 AUDIT_FIELDS=(s3.endpoint=https://s3.example.org s3.bucket=audit s3.region=example-1 image.repository=example.org/audit-copy image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
 helm template "${AUDIT_COPY_DEFAULTS[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
@@ -132,7 +134,7 @@ if helm template "${AUDIT_COPY[@]}" --set image.digest=invalid >/dev/null 2>&1; 
 if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=7200 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds >= 7200"; fail=1; fi
 if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=0 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds <= 0"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
-CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
+CLAMAV_OCI=(clamav platform/charts/shp-clamav --namespace data -f envs/oci/clamav.yaml)
 helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }
 if grep -qvE '^(#|---|\s*$)' "$OUT/clamav-oci-empty.yaml"; then echo "  clamav renders objects when disabled by default"; fail=1; fi
 helm template "${CLAMAV_OCI[@]}" --set enabled=true > "$OUT/clamav-oci.yaml" || { echo "  clamav enabled render failed"; fail=1; }
@@ -149,7 +151,7 @@ if any(n == 'smtp' or n == 'brokers-smtp' for _, n in names): errors.append('SMT
 print('  ' + ('; '.join(errors) if errors else 'brokers render without the SMTP relay while smtp.relayHost is empty'))
 sys.exit(bool(errors))
 PY_NORELAY
-BROKERS_OCI=(brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml --set smtp.relayHost=smtp.example.org:587)
+BROKERS_OCI=(brokers platform/charts/shp-brokers --namespace data -f envs/oci/brokers.yaml --set smtp.relayHost=smtp.example.org:587)
 helm template "${BROKERS_OCI[@]}" > "$OUT/brokers-oci.yaml" || { echo "  render failed: brokers oci"; fail=1; }
 for component in rabbitmq redis azurite smtp; do
   if helm template "${BROKERS_OCI[@]}" --set "$component.image.digest=" >/dev/null 2>&1; then
@@ -418,7 +420,8 @@ for e in appsets["platform"]["generators"][0]["list"]["elements"]:
     values = [a for f in (f"platform/addons/{name}/values.yaml", f"envs/oci/addons/{name}.yaml") for a in ("-f", f)]
     rendered[name] = helm(name, f"{out}/addons/{name}.yaml", name, *source, "--version", e["version"], "--namespace", e["namespace"], *values)
 
-baseline_args = ["shp-baseline", "platform/charts/shp-baseline", "-f", "envs/oci/platform.yaml"]
+destination = {d["metadata"]["name"]: d["spec"]["destination"].get("namespace", "") for d in cluster if d["kind"] == "Application"}
+baseline_args = ["shp-baseline", "platform/charts/shp-baseline", "--namespace", destination["shp-baseline"], "-f", "envs/oci/platform.yaml"]
 baseline = helm("shp-baseline", f"{out}/baseline-oci.yaml", *baseline_args,
                 "--set", "gateway.hostname=shp.example.org", "--set", "gateway.acmeEmail=ci@example.org")
 issuers = [d for d in baseline if d["kind"] == "ClusterIssuer"]
@@ -432,7 +435,8 @@ names = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/oci
 expected = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/prod/*/values.yaml"))
 if names != expected: bad.append(f"services of envs/oci {names} differ from envs/prod {expected}")
 for name in names:
-    rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "-f", "envs/services-common.yaml",
+    rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "--namespace", appsets["services"]["template"]["spec"]["destination"]["namespace"],
+                          "-f", "envs/services-common.yaml",
                           "-f", "envs/oci/services.yaml", "-f", f"envs/oci/{name}/values.yaml",
                           "--set", f"nameOverride={name}", "--set", f"fullnameOverride={name}",
                           "--set", "image.digest=sha256:" + "0" * 64)
@@ -489,15 +493,56 @@ for k in ("server", "controller", "repoServer", "applicationSet", "redis"):
     resources = comp.get("resources") or {}
     if "memory" not in resources.get("limits", {}): bad.append(f"argocd: {k} has no memory limit")
 total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd[k].get("replicas", 1) for k in ("server", "controller", "repoServer", "applicationSet", "redis"))
-cronjobs_cpu = 0
-for cj_name, cj_path in (("backups", f"{out}/backups-oci.yaml"), ("audit-copy", f"{out}/audit-copy-oci.yaml")):
-    cjs = [d for d in docs_of(cj_path) if d["kind"] == "CronJob"]
-    if not cjs: bad.append(f"{cj_name}: no CronJob rendered")
-    for d in cjs:
-        for c in d["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
-            resources = c.get("resources") or {}
-            if "memory" not in resources.get("limits", {}): bad.append(f"{cj_name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
-            cronjobs_cpu += millis(resources.get("requests", {}).get("cpu"))
+# CronJobs for the CPU peak: every manifest that clusters/oci would apply, each CronJob (namespace/name) once.
+manifests = dict(rendered)
+manifests["shp-baseline"] = baseline
+manifests["internal-ca"] = helm("internal-ca", f"{out}/addons/internal-ca.yaml", "internal-ca",
+                                "platform/charts/shp-internal-ca", "--namespace", destination["internal-ca"], "-f", "envs/oci/internal-ca.yaml")
+# Rendered by step 3 with the committed envs/oci values (the enabled backup jobs only; ClamAV is off by default).
+for name, stem in (("backups", "backups-oci-enabled"), ("audit-copy", "audit-copy-oci"),
+                   ("secrets", "secrets-oci"), ("clamav", "clamav-oci-empty")):
+    manifests[name] = docs_of(f"{out}/{stem}.yaml")
+# The chart path (or remote chart name) each Helm render above came from; a source of an Application must match it.
+render_of = {n: f"platform/charts/shp-{n}" for n in ("keycloak", "data", "brokers", "backups", "audit-copy", "secrets",
+                                                    "clamav", "internal-ca")}
+render_of["shp-baseline"] = baseline_args[1]
+render_of.update({n: n for n in ("kube-prometheus-stack", "loki", "opentelemetry-collector", "tempo")})  # step 3a
+# A manifest without metadata.namespace lands in the destination namespace of its Application.
+namespaces = {e["name"]: e["namespace"] for e in appsets["platform"]["generators"][0]["list"]["elements"]}
+namespaces.update({n: appsets["services"]["template"]["spec"]["destination"]["namespace"] for n in names})
+for app in (d for d in cluster if d["kind"] == "Application"):
+    name, spec = app["metadata"]["name"], app["spec"]
+    namespaces[name] = spec["destination"].get("namespace", "")
+    for source in spec.get("sources") or [spec["source"]]:
+        path = source.get("path", "")
+        chart_source = source.get("chart") or (path if os.path.exists(f"{path}/Chart.yaml") or path.startswith("platform/charts/") else "")
+        if chart_source:
+            if render_of.get(name) != chart_source: bad.append(f"{name}: no render of its source {chart_source} in the CPU peak check")
+        elif path:  # plain manifest directory
+            pattern = "**/*.y*ml" if source.get("directory", {}).get("recurse") else "*.y*ml"
+            manifests[name] = manifests.get(name, []) + [
+                d for f in sorted(glob.glob(f"{path}/{pattern}", recursive=True)) for d in docs_of(f)]
+    if name not in manifests: bad.append(f"{name}: its manifests are not part of the CPU peak check")
+for name in ("backups", "audit-copy"):
+    if not any(d["kind"] == "CronJob" for d in manifests[name]): bad.append(f"{name}: no CronJob rendered")
+cpu_of = lambda c: millis((c.get("resources") or {}).get("requests", {}).get("cpu"))
+cronjobs = {}
+for name, docs in sorted(manifests.items()):
+    for d in docs:
+        if d.get("kind") != "CronJob" or d["spec"].get("suspend"): continue
+        job = d["spec"]["jobTemplate"]["spec"]
+        pod = job["template"]["spec"]
+        inits = pod.get("initContainers") or []
+        for c in pod["containers"]:
+            if "memory" not in (c.get("resources") or {}).get("limits", {}):
+                bad.append(f"{name}: CronJob {d['metadata']['name']} container {c['name']} has no memory limit")
+        # Pod request: containers plus sidecars, or the largest init container if that is more.
+        running = sum(map(cpu_of, pod["containers"] + [c for c in inits if c.get("restartPolicy") == "Always"]))
+        pod_cpu = max([running] + [cpu_of(c) for c in inits])
+        parallelism = job.get("parallelism", 1)
+        key = (d["metadata"].get("namespace") or namespaces.get(name, ""), d["metadata"]["name"])
+        cronjobs[key] = max(cronjobs.get(key, 0), pod_cpu * min(parallelism, job.get("completions", parallelism)))
+cronjobs_cpu = sum(cronjobs.values())
 for name, value in sorted(total.items()):
     print(f"  cpu request {name}: {value}m")
 print(f"  cpu request total: {sum(total.values())}m (limit 3500m)")
@@ -516,11 +561,17 @@ for probe_name in ("readinessProbe", "livenessProbe"):
     if ai_c[probe_name].get("timeoutSeconds") != 5:
         bad.append(f"ai: {probe_name}.timeoutSeconds is {ai_c[probe_name].get('timeoutSeconds')!r}, expected 5")
 weight["envoy"] = envoy_surge
+path = ("envoy", "gateway", "scheduling", "postgresql-scheduling", "mongodb", "redis", "clinical")
 behind = ("ai", "ollama", "opensearch", "tempo", "loki")
-missing = [n for n in behind if n not in weight]
+missing = [n for n in path + behind if n not in weight]
 if missing: bad.append(f"no CPU weight found for {missing}")
-elif max(weight[n] for n in behind) > 50:
-    bad.append(f"background workloads exceed 50m: { {n: weight[n] for n in behind} }")
+else:
+    if max(weight[n] for n in behind) > 50:
+        bad.append(f"background workloads exceed 50m: { {n: weight[n] for n in behind} }")
+    if min(weight[n] for n in path) <= max(weight[n] for n in behind):
+        bad.append(f"request path does not outweigh background work: { {n: weight[n] for n in path + behind} }")
+    if weight["scheduling"] != max(weight.values()):
+        bad.append(f"scheduling ({weight['scheduling']}m) does not hold the largest CPU share (max {max(weight.values())}m)")
 print("  " + ("\n  ".join(bad) if bad else "ok: every project precedes its applications; 1 replica, no PodDisruptionBudget, memory limits set"))
 sys.exit(1 if bad else 0)
 PY

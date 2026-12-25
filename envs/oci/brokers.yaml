@@ -5,7 +5,7 @@ rabbitmq:
 redis:
   image: { digest: "sha256:90cac51530a49aaa42eaf65712e84005677a0c44191e721e2de756927031fb9d" }
   maxmemory: "256mb"
-  resources: { requests: { cpu: 30m, memory: 192Mi }, limits: { memory: 384Mi } }
+  resources: { requests: { cpu: 80m, memory: 192Mi }, limits: { memory: 384Mi } }
 azurite:
   image: { digest: "sha256:9286f77244d1f4cc9c97d1603bfec3f0dae0ead0d777f8f0e853ad8590563e8a" }
 smtp:
