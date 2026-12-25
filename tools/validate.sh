@@ -62,12 +62,12 @@ done
 
 echo "== 3. Render + kubeconform"
 # Keycloak on OCI (IAM-01): dummy values for what envs/oci leaves empty; image digest is pinned in envs/oci/keycloak.yaml; checked again in step 3f.
-KC_OCI=(keycloak platform/charts/shp-keycloak -f envs/oci/keycloak.yaml --set hostname=shp.example.org
+KC_OCI=(keycloak platform/charts/shp-keycloak --namespace shp-iam -f envs/oci/keycloak.yaml --set hostname=shp.example.org
   --set smtp.host=smtp.example.org --set smtp.from=no-reply@example.org --set smtp.user=ci)
 helm template "${KC_OCI[@]}" > "$OUT/keycloak-oci.yaml" || { echo "  render failed: keycloak oci"; fail=1; }
 if helm template "${KC_OCI[@]}" --set image.digest="" > /dev/null 2>&1; then echo "  keycloak oci renders without an image digest"; fail=1; fi
 # In-cluster databases on OCI (GOP-11): image digests are pinned in envs/oci/data.yaml; checked again in step 3g.
-DATA_OCI=(data platform/charts/shp-data -f envs/oci/data.yaml)
+DATA_OCI=(data platform/charts/shp-data --namespace data -f envs/oci/data.yaml)
 helm template "${DATA_OCI[@]}" > "$OUT/data-oci.yaml" \
   || { echo "  render failed: data oci"; fail=1; }
 for digest_key in postgresql.image.digest mongodb.image.digest opensearch.image.digest ollama.image.digest; do
@@ -75,7 +75,7 @@ for digest_key in postgresql.image.digest mongodb.image.digest opensearch.image.
 done
 # OCI Vault access (GOP-16): all three OCI fields empty renders only the operator NetworkPolicy; full config renders the store;
 # any partial config must fail (step 3h).
-SECRETS_OCI=(secrets platform/charts/shp-secrets -f envs/oci/secrets.yaml)
+SECRETS_OCI=(secrets platform/charts/shp-secrets --namespace external-secrets -f envs/oci/secrets.yaml)
 SECRETS_DEFAULTS=(secrets platform/charts/shp-secrets)
 SECRETS_DUMMY=(oci.vaultOcid=ocid1.vault.oc1.ap-singapore-1.dummy oci.compartmentOcid=ocid1.compartment.oc1..dummy oci.region=ap-singapore-1)
 helm template "${SECRETS_DEFAULTS[@]}" > "$OUT/secrets-oci-empty.yaml" \
@@ -91,7 +91,7 @@ for only in 0 1 2; do   # one set, two empty
 done
 # Off-VM backups on OCI (GOP-18): empty S3 config renders nothing (day-1 Argo CD sync); partial S3/image config must fail;
 # full config with all 5 jobs enabled renders every resource for kubeconform and step 3j.
-BACKUPS_OCI=(backups platform/charts/shp-backups -f envs/oci/backups.yaml)
+BACKUPS_OCI=(backups platform/charts/shp-backups --namespace data -f envs/oci/backups.yaml)
 BACKUPS_DEFAULTS=(backups platform/charts/shp-backups)
 BACKUPS_S3=(backup.s3Endpoint=https://ns.compat.objectstorage.ap-singapore-1.oraclecloud.com backup.bucket=shp-backups backup.region=ap-singapore-1)
 BACKUPS_IMG=(image.repository=ghcr.io/viethung12062005/shp-backup "image.digest=sha256:$(printf '0%.0s' {1..64})")
@@ -120,7 +120,7 @@ for missing in 0 1; do   # S3 configured, image.repository or image.digest empty
   fi
 done
 # GOP-19: render empty and configured audit-copy charts and reject partial configuration.
-AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy -f envs/oci/audit-copy.yaml)
+AUDIT_COPY=(audit-copy platform/charts/shp-audit-copy --namespace data -f envs/oci/audit-copy.yaml)
 AUDIT_COPY_DEFAULTS=(audit-copy platform/charts/shp-audit-copy)
 AUDIT_FIELDS=(s3.endpoint=https://s3.example.org s3.bucket=audit s3.region=example-1 image.repository=example.org/audit-copy image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
 helm template "${AUDIT_COPY_DEFAULTS[@]}" > "$OUT/audit-copy-oci-empty.yaml" || { echo "  audit-copy empty render failed"; fail=1; }
@@ -134,7 +134,7 @@ if helm template "${AUDIT_COPY[@]}" --set image.digest=invalid >/dev/null 2>&1; 
 if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=7200 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds >= 7200"; fail=1; fi
 if helm template "${AUDIT_COPY[@]}" --set verifyActiveDeadlineSeconds=0 >/dev/null 2>&1; then echo "  audit-copy renders with verifyActiveDeadlineSeconds <= 0"; fail=1; fi
 # GOP-22: optional ClamAV malware scanner (off by default; enabled render validated by kubeconform and step 3l).
-CLAMAV_OCI=(clamav platform/charts/shp-clamav -f envs/oci/clamav.yaml)
+CLAMAV_OCI=(clamav platform/charts/shp-clamav --namespace data -f envs/oci/clamav.yaml)
 helm template "${CLAMAV_OCI[@]}" > "$OUT/clamav-oci-empty.yaml" || { echo "  clamav default render failed"; fail=1; }
 if grep -qvE '^(#|---|\s*$)' "$OUT/clamav-oci-empty.yaml"; then echo "  clamav renders objects when disabled by default"; fail=1; fi
 helm template "${CLAMAV_OCI[@]}" --set enabled=true > "$OUT/clamav-oci.yaml" || { echo "  clamav enabled render failed"; fail=1; }
@@ -151,7 +151,7 @@ if any(n == 'smtp' or n == 'brokers-smtp' for _, n in names): errors.append('SMT
 print('  ' + ('; '.join(errors) if errors else 'brokers render without the SMTP relay while smtp.relayHost is empty'))
 sys.exit(bool(errors))
 PY_NORELAY
-BROKERS_OCI=(brokers platform/charts/shp-brokers -f envs/oci/brokers.yaml --set smtp.relayHost=smtp.example.org:587)
+BROKERS_OCI=(brokers platform/charts/shp-brokers --namespace data -f envs/oci/brokers.yaml --set smtp.relayHost=smtp.example.org:587)
 helm template "${BROKERS_OCI[@]}" > "$OUT/brokers-oci.yaml" || { echo "  render failed: brokers oci"; fail=1; }
 for component in rabbitmq redis azurite smtp; do
   if helm template "${BROKERS_OCI[@]}" --set "$component.image.digest=" >/dev/null 2>&1; then
@@ -420,7 +420,8 @@ for e in appsets["platform"]["generators"][0]["list"]["elements"]:
     values = [a for f in (f"platform/addons/{name}/values.yaml", f"envs/oci/addons/{name}.yaml") for a in ("-f", f)]
     rendered[name] = helm(name, f"{out}/addons/{name}.yaml", name, *source, "--version", e["version"], "--namespace", e["namespace"], *values)
 
-baseline_args = ["shp-baseline", "platform/charts/shp-baseline", "-f", "envs/oci/platform.yaml"]
+destination = {d["metadata"]["name"]: d["spec"]["destination"].get("namespace", "") for d in cluster if d["kind"] == "Application"}
+baseline_args = ["shp-baseline", "platform/charts/shp-baseline", "--namespace", destination["shp-baseline"], "-f", "envs/oci/platform.yaml"]
 baseline = helm("shp-baseline", f"{out}/baseline-oci.yaml", *baseline_args,
                 "--set", "gateway.hostname=shp.example.org", "--set", "gateway.acmeEmail=ci@example.org")
 issuers = [d for d in baseline if d["kind"] == "ClusterIssuer"]
@@ -434,7 +435,8 @@ names = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/oci
 expected = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob("envs/prod/*/values.yaml"))
 if names != expected: bad.append(f"services of envs/oci {names} differ from envs/prod {expected}")
 for name in names:
-    rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "-f", "envs/services-common.yaml",
+    rendered[name] = helm(name, f"{out}/oci-svc-{name}.yaml", name, chart, "--namespace", appsets["services"]["template"]["spec"]["destination"]["namespace"],
+                          "-f", "envs/services-common.yaml",
                           "-f", "envs/oci/services.yaml", "-f", f"envs/oci/{name}/values.yaml",
                           "--set", f"nameOverride={name}", "--set", f"fullnameOverride={name}",
                           "--set", "image.digest=sha256:" + "0" * 64)
@@ -495,11 +497,16 @@ total["argocd"] = sum(millis(argocd[k]["resources"]["requests"]["cpu"]) * argocd
 manifests = dict(rendered)
 manifests["shp-baseline"] = baseline
 manifests["internal-ca"] = helm("internal-ca", f"{out}/addons/internal-ca.yaml", "internal-ca",
-                                "platform/charts/shp-internal-ca", "-f", "envs/oci/internal-ca.yaml")
+                                "platform/charts/shp-internal-ca", "--namespace", destination["internal-ca"], "-f", "envs/oci/internal-ca.yaml")
 # Rendered by step 3 with the committed envs/oci values (the enabled backup jobs only; ClamAV is off by default).
 for name, stem in (("backups", "backups-oci-enabled"), ("audit-copy", "audit-copy-oci"),
                    ("secrets", "secrets-oci"), ("clamav", "clamav-oci-empty")):
     manifests[name] = docs_of(f"{out}/{stem}.yaml")
+# The chart path (or remote chart name) each Helm render above came from; a source of an Application must match it.
+render_of = {n: f"platform/charts/shp-{n}" for n in ("keycloak", "data", "brokers", "backups", "audit-copy", "secrets",
+                                                    "clamav", "internal-ca")}
+render_of["shp-baseline"] = baseline_args[1]
+render_of.update({n: n for n in ("kube-prometheus-stack", "loki", "opentelemetry-collector", "tempo")})  # step 3a
 # A manifest without metadata.namespace lands in the destination namespace of its Application.
 namespaces = {e["name"]: e["namespace"] for e in appsets["platform"]["generators"][0]["list"]["elements"]}
 namespaces.update({n: appsets["services"]["template"]["spec"]["destination"]["namespace"] for n in names})
@@ -508,7 +515,10 @@ for app in (d for d in cluster if d["kind"] == "Application"):
     namespaces[name] = spec["destination"].get("namespace", "")
     for source in spec.get("sources") or [spec["source"]]:
         path = source.get("path", "")
-        if path and not path.startswith("platform/charts/"):  # plain manifest directory
+        chart_source = source.get("chart") or (path if os.path.exists(f"{path}/Chart.yaml") or path.startswith("platform/charts/") else "")
+        if chart_source:
+            if render_of.get(name) != chart_source: bad.append(f"{name}: no render of its source {chart_source} in the CPU peak check")
+        elif path:  # plain manifest directory
             pattern = "**/*.y*ml" if source.get("directory", {}).get("recurse") else "*.y*ml"
             manifests[name] = manifests.get(name, []) + [
                 d for f in sorted(glob.glob(f"{path}/{pattern}", recursive=True)) for d in docs_of(f)]
