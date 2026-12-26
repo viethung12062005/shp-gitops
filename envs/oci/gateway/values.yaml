@@ -2,7 +2,7 @@
 nameOverride: gateway
 image:
   repository: ghcr.io/viethung12062005/shp-gateway
-  digest: "sha256:93fbe88da31f0ac5100780710a0860988fbb0104941c62de34f845350caa7cc1"
+  digest: "sha256:941b5b746497a2887b9b225f938eddc3417304e667ec2e887b24bb6b0c19f5dd"
 env:
   OTEL_SERVICE_NAME: gateway
   # Explicit heap; -Xmx takes precedence over -XX:MaxRAMPercentage=75 of the image ENTRYPOINT.
