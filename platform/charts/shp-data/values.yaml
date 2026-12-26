@@ -89,7 +89,7 @@ ollama:
   model: bge-m3
   maxLoadedModels: "1"
   numParallel: "2"
-  keepAlive: "-1"            # keep bge-m3 loaded: a reload reads it from disk and stalls PostgreSQL
+  keepAlive: "-1"            # never unload bge-m3: avoids reading it from disk again after an idle gap
   modelPullEgress: true         # allow HTTPS 443 (except RFC1918/IMDS) to pull bge-m3 on first start
   storage:
     size: 3Gi
