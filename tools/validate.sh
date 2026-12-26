@@ -770,7 +770,7 @@ if os_env.get("OPENSEARCH_JAVA_OPTS", {}).get("value") != "-Xms896m -Xmx896m":
     bad.append("opensearch heap is not -Xms896m -Xmx896m")
 ol_c = sets["ollama"]["spec"]["template"]["spec"]["containers"][0]
 ol_env = {e["name"]: e.get("value") for e in ol_c["env"]}
-if (ol_env.get("OLLAMA_MAX_LOADED_MODELS"), ol_env.get("OLLAMA_NUM_PARALLEL"), ol_env.get("OLLAMA_KEEP_ALIVE")) != ("1", "2", "30m"):
+if (ol_env.get("OLLAMA_MAX_LOADED_MODELS"), ol_env.get("OLLAMA_NUM_PARALLEL"), ol_env.get("OLLAMA_KEEP_ALIVE")) != ("1", "2", "-1"):
     bad.append(f"ollama env mismatch: {ol_env}")
 if not any(m["mountPath"] == "/root/.ollama" for m in ol_c["volumeMounts"]):
     bad.append("ollama does not mount PVC at /root/.ollama")
